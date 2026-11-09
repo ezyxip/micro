@@ -1,0 +1,48 @@
+SHELL := /bin/sh
+
+GOIMPORTS := go run golang.org/x/tools/cmd/goimports@v0.52.0
+GOLANGCI := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
+GOVULNCHECK := go run golang.org/x/vuln/cmd/govulncheck@v1.9.0
+
+.PHONY: fmt fmt-check fix fix-check vet lint test build vuln check
+
+# Explicit formatting and modernization commands modify source files
+fmt:
+	@files="$$(git ls-files --cached --others --exclude-standard '*.go')"; \
+	if [ -n "$$files" ]; then $(GOIMPORTS) -w -local github.com/ezyxip/micro $$files; else echo 'SKIP fmt: no Go files'; fi
+
+fix:
+	go fix ./...
+
+fix-check:
+	@packages="$$(go list ./...)" || exit $$?; if [ -n "$$packages" ]; then go fix -diff ./...; else echo 'SKIP fix-check: no Go packages'; fi
+
+fmt-check:
+	@files="$$(git ls-files --cached --others --exclude-standard '*.go')"; \
+	if [ -z "$$files" ]; then echo 'SKIP fmt-check: no Go files'; exit 0; fi; \
+	diff="$$($(GOIMPORTS) -d -local github.com/ezyxip/micro $$files)" || exit $$?; \
+	if [ -n "$$diff" ]; then printf '%s\n' "$$diff"; exit 1; fi
+
+vet:
+	@packages="$$(go list ./...)" || exit $$?; if [ -n "$$packages" ]; then go vet ./...; else echo 'SKIP vet: no Go packages'; fi
+
+lint:
+	@packages="$$(go list ./...)" || exit $$?; if [ -n "$$packages" ]; then $(GOLANGCI) run; else echo 'SKIP lint: no Go packages'; fi
+
+test:
+	@packages="$$(go list ./...)" || exit $$?; if [ -n "$$packages" ]; then go test -race -count=1 ./...; else echo 'SKIP test: no Go packages'; fi
+
+build:
+	@packages="$$(go list ./...)" || exit $$?; if [ -n "$$packages" ]; then go build ./...; else echo 'SKIP build: no Go packages'; fi
+
+vuln:
+	@packages="$$(go list ./...)" || exit $$?; if [ -n "$$packages" ]; then $(GOVULNCHECK) ./...; else echo 'SKIP vuln: no Go packages'; fi
+
+check:
+	$(MAKE) fmt-check
+	$(MAKE) fix-check
+	$(MAKE) vet
+	$(MAKE) lint
+	$(MAKE) test
+	$(MAKE) build
+	$(MAKE) vuln
