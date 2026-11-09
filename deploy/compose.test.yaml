@@ -1,0 +1,15 @@
+services:
+  api:
+    image: ${TEST_IMAGE:?Set isolated test image name}
+    build:
+      context: ..
+      dockerfile: deploy/tournament.Dockerfile
+    ports:
+      - "127.0.0.1::8080"
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/healthz"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    init: true
+    stop_grace_period: 15s

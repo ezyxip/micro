@@ -1,0 +1,41 @@
+name: Deploy
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        type: choice
+        options: [stage, production]
+        required: true
+      digest:
+        description: Verified image digest (sha256 followed by 64 hex digits)
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Deploy immutable image
+        env:
+          DIGEST: ${{ inputs.digest }}
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          TARGET: ${{ secrets.DEPLOY_TARGET }}
+        run: |
+          set -eu
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          [[ "$TARGET" =~ ^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+$ ]]
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          scp deploy/compose.release.yaml "$TARGET:compose.release.next.yaml"
+          ssh "$TARGET" "set -eu; export TOURNAMENT_IMAGE=ghcr.io/ezyxip/micro@$DIGEST; docker compose -p tournament -f compose.release.next.yaml pull; docker compose -p tournament -f compose.release.next.yaml up -d --wait --wait-timeout 120; mv compose.release.next.yaml compose.release.yaml; printf '%s\\n' \"\$TOURNAMENT_IMAGE\" > tournament-image"

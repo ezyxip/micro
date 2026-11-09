@@ -24,10 +24,10 @@ fmt-check:
 	if [ -n "$$diff" ]; then printf '%s\n' "$$diff"; exit 1; fi
 
 vet:
-	@packages="$$(go list ./...)" || exit $$?; if [ -n "$$packages" ]; then go vet ./...; else echo 'SKIP vet: no Go packages'; fi
+	@packages="$$(go list ./...)" || exit $$?; if [ -n "$$packages" ]; then go vet -tags=integration ./...; else echo 'SKIP vet: no Go packages'; fi
 
 lint:
-	@packages="$$(go list ./...)" || exit $$?; if [ -n "$$packages" ]; then $(GOLANGCI) run; else echo 'SKIP lint: no Go packages'; fi
+	@packages="$$(go list ./...)" || exit $$?; if [ -n "$$packages" ]; then $(GOLANGCI) run --build-tags=integration; else echo 'SKIP lint: no Go packages'; fi
 
 test:
 	@packages="$$(go list ./...)" || exit $$?; if [ -n "$$packages" ]; then go test -race -count=1 ./...; else echo 'SKIP test: no Go packages'; fi
@@ -46,3 +46,17 @@ check:
 	$(MAKE) test
 	$(MAKE) build
 	$(MAKE) vuln
+
+.PHONY: dev down reset integration-test
+dev:
+	docker compose up --build --watch
+
+down:
+	docker compose down
+
+# Explicitly destructive, removes local volumes
+reset:
+	docker compose down --volumes --remove-orphans
+
+integration-test:
+	sh deploy/integration-test.sh
