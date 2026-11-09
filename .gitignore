@@ -1,0 +1,31 @@
+# Build and test output
+/bin/
+/dist/
+*.exe
+*.exe~
+*.test
+*.prof
+/coverage/
+/coverage.out
+/coverage.html
+
+# Local Go workspace
+/go.work
+/go.work.sum
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# IDE and editor settings
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
