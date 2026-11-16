@@ -10,17 +10,20 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ezyxip/micro/internal/tournament"
+	"github.com/ezyxip/micro/internal/servicehttp"
 )
 
 func main() {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", servicehttp.Health)
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	addr := os.Getenv("HTTP_ADDR")
 	if addr == "" {
 		addr = ":8080"
 	}
-	srv := &http.Server{Addr: addr, Handler: tournament.Handler(), ReadHeaderTimeout: 5 * time.Second,
+	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: time.Minute}
 	failed := make(chan error, 1)
 	go func() { failed <- srv.ListenAndServe() }()

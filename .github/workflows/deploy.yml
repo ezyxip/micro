@@ -6,8 +6,14 @@ on:
         type: choice
         options: [stage, production]
         required: true
-      digest:
-        description: Verified image digest (sha256 followed by 64 hex digits)
+      answers_digest:
+        description: Verified answers image digest
+        required: true
+      appeals_digest:
+        description: Verified appeals image digest
+        required: true
+      access_digest:
+        description: Verified access image digest
         required: true
 permissions:
   contents: read
@@ -23,19 +29,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Deploy immutable image
+      - name: Deploy immutable images
         env:
-          DIGEST: ${{ inputs.digest }}
+          ANSWERS_DIGEST: ${{ inputs.answers_digest }}
+          APPEALS_DIGEST: ${{ inputs.appeals_digest }}
+          ACCESS_DIGEST: ${{ inputs.access_digest }}
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
           TARGET: ${{ secrets.DEPLOY_TARGET }}
         run: |
           set -eu
-          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          for digest in "$ANSWERS_DIGEST" "$APPEALS_DIGEST" "$ACCESS_DIGEST"; do
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          done
           [[ "$TARGET" =~ ^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+$ ]]
           install -m 700 -d ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf 'ANSWERS_DIGEST=%s\nAPPEALS_DIGEST=%s\nACCESS_DIGEST=%s\n' "$ANSWERS_DIGEST" "$APPEALS_DIGEST" "$ACCESS_DIGEST" > images.next.env
           scp deploy/compose.release.yaml "$TARGET:compose.release.next.yaml"
-          ssh "$TARGET" "set -eu; export TOURNAMENT_IMAGE=ghcr.io/ezyxip/micro@$DIGEST; docker compose -p tournament -f compose.release.next.yaml pull; docker compose -p tournament -f compose.release.next.yaml up -d --wait --wait-timeout 120; mv compose.release.next.yaml compose.release.yaml; printf '%s\\n' \"\$TOURNAMENT_IMAGE\" > tournament-image"
+          scp images.next.env "$TARGET:images.next.env"
+          ssh "$TARGET" 'set -eu; docker compose -p micro --env-file images.next.env -f compose.release.next.yaml pull; docker compose -p micro --env-file images.next.env -f compose.release.next.yaml up -d --wait --wait-timeout 120; mv compose.release.next.yaml compose.release.yaml; mv images.next.env images.env'

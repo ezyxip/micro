@@ -33,7 +33,8 @@ jobs:
         run: make check
       - name: Build and test release image
         env:
-          TEST_IMAGE: ghcr.io/ezyxip/micro:${{ github.sha }}
+          TEST_IMAGE_PREFIX: ghcr.io/ezyxip/micro
+          IMAGE_TAG: ${{ github.sha }}
         run: make integration-test
       - name: Publish checked image
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -41,5 +42,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker push ghcr.io/ezyxip/micro:${{ github.sha }}
-          docker image inspect ghcr.io/ezyxip/micro:${{ github.sha }} --format '{{index .RepoDigests 0}}' >> "$GITHUB_STEP_SUMMARY"
+          for service in answers appeals access; do
+            image="ghcr.io/ezyxip/micro-$service:$GITHUB_SHA"
+            docker push "$image"
+            docker image inspect "$image" --format '{{index .RepoDigests 0}}' >> "$GITHUB_STEP_SUMMARY"
+          done

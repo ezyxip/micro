@@ -1,6 +1,6 @@
 //go:build integration
 
-package tournament
+package main
 
 import (
 	"io"
@@ -11,9 +11,9 @@ import (
 )
 
 func TestContainerHealth(t *testing.T) {
-	url := os.Getenv("TEST_API_URL")
+	url := os.Getenv("TEST_ACCESS_URL")
 	if url == "" {
-		t.Fatal("TEST_API_URL is required; use make integration-test")
+		t.Fatal("service URL is required; use make integration-test")
 	}
 	client := &http.Client{Timeout: 5 * time.Second}
 	resp, err := client.Get(url + "/healthz")

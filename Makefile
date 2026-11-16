@@ -1,5 +1,8 @@
 SHELL := /bin/sh
 
+# Ignore tracked files removed from the working tree during refactoring.
+GO_FILES = $(shell git ls-files --cached --others --exclude-standard '*.go' | while IFS= read -r file; do test ! -f "$$file" || printf '%s\n' "$$file"; done)
+
 GOIMPORTS := go run golang.org/x/tools/cmd/goimports@v0.52.0
 GOLANGCI := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 GOVULNCHECK := go run golang.org/x/vuln/cmd/govulncheck@v1.9.0
@@ -8,7 +11,7 @@ GOVULNCHECK := go run golang.org/x/vuln/cmd/govulncheck@v1.9.0
 
 # Explicit formatting and modernization commands modify source files
 fmt:
-	@files="$$(git ls-files --cached --others --exclude-standard '*.go')"; \
+	@files="$(GO_FILES)"; \
 	if [ -n "$$files" ]; then $(GOIMPORTS) -w -local github.com/ezyxip/micro $$files; else echo 'SKIP fmt: no Go files'; fi
 
 fix:
@@ -18,7 +21,7 @@ fix-check:
 	@packages="$$(go list ./...)" || exit $$?; if [ -n "$$packages" ]; then go fix -diff ./...; else echo 'SKIP fix-check: no Go packages'; fi
 
 fmt-check:
-	@files="$$(git ls-files --cached --others --exclude-standard '*.go')"; \
+	@files="$(GO_FILES)"; \
 	if [ -z "$$files" ]; then echo 'SKIP fmt-check: no Go files'; exit 0; fi; \
 	diff="$$($(GOIMPORTS) -d -local github.com/ezyxip/micro $$files)" || exit $$?; \
 	if [ -n "$$diff" ]; then printf '%s\n' "$$diff"; exit 1; fi

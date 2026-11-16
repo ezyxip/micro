@@ -1,15 +1,30 @@
+x-runtime: &runtime
+  ports:
+    - "127.0.0.1::8080"
+  healthcheck:
+    test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/healthz"]
+    interval: 2s
+    timeout: 2s
+    retries: 30
+  init: true
+  stop_grace_period: 15s
+
 services:
-  api:
-    image: ${TEST_IMAGE:?Set isolated test image name}
+  answers:
+    <<: *runtime
+    image: ${TEST_IMAGE_PREFIX:?Set isolated test image prefix}-answers:${IMAGE_TAG:-test}
     build:
       context: ..
-      dockerfile: deploy/tournament.Dockerfile
-    ports:
-      - "127.0.0.1::8080"
-    healthcheck:
-      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/healthz"]
-      interval: 2s
-      timeout: 2s
-      retries: 30
-    init: true
-    stop_grace_period: 15s
+      dockerfile: deploy/answers.Dockerfile
+  appeals:
+    <<: *runtime
+    image: ${TEST_IMAGE_PREFIX:?Set isolated test image prefix}-appeals:${IMAGE_TAG:-test}
+    build:
+      context: ..
+      dockerfile: deploy/appeals.Dockerfile
+  access:
+    <<: *runtime
+    image: ${TEST_IMAGE_PREFIX:?Set isolated test image prefix}-access:${IMAGE_TAG:-test}
+    build:
+      context: ..
+      dockerfile: deploy/access.Dockerfile

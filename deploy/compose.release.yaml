@@ -1,11 +1,24 @@
+x-runtime: &runtime
+  init: true
+  restart: unless-stopped
+  stop_grace_period: 15s
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
 services:
-  api:
-    image: ${TOURNAMENT_IMAGE:?Set a verified ghcr.io/ezyxip/micro image digest}
+  answers:
+    <<: *runtime
+    image: ghcr.io/ezyxip/micro-answers@${ANSWERS_DIGEST:?Set verified answers digest}
     ports:
-      - "127.0.0.1:${HTTP_PORT:-8080}:8080"
-    init: true
-    restart: unless-stopped
-    stop_grace_period: 15s
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
+      - "127.0.0.1:${ANSWERS_PORT:-8080}:8080"
+  appeals:
+    <<: *runtime
+    image: ghcr.io/ezyxip/micro-appeals@${APPEALS_DIGEST:?Set verified appeals digest}
+    ports:
+      - "127.0.0.1:${APPEALS_PORT:-8081}:8080"
+  access:
+    <<: *runtime
+    image: ghcr.io/ezyxip/micro-access@${ACCESS_DIGEST:?Set verified access digest}
+    ports:
+      - "127.0.0.1:${ACCESS_PORT:-8082}:8080"

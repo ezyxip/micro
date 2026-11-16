@@ -1,4 +1,4 @@
-package tournament
+package servicehttp
 
 import (
 	"net/http"
@@ -6,7 +6,9 @@ import (
 	"testing"
 )
 
-func TestHandler(t *testing.T) {
+func TestHealth(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", Health)
 	for _, tc := range []struct {
 		name, method, path, body string
 		status                   int
@@ -17,7 +19,7 @@ func TestHandler(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := httptest.NewRecorder()
-			Handler().ServeHTTP(r, httptest.NewRequest(tc.method, tc.path, nil))
+			mux.ServeHTTP(r, httptest.NewRequest(tc.method, tc.path, nil))
 			if r.Code != tc.status || r.Body.String() != tc.body {
 				t.Fatalf("got status %d body %q", r.Code, r.Body.String())
 			}
