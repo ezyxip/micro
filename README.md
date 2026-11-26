@@ -18,6 +18,7 @@
 - [PostgreSQL и миграции](doc/decisions/0005-postgres-and-migrations.md)
 - [Хранилище сканов](doc/decisions/0007-scan-storage.md)
 
+
 ## Требования
 
 Go версии из `go.mod`, Git и Make
