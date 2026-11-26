@@ -57,7 +57,7 @@ func testAPI(t *testing.T) (API, string) {
 		}
 	})
 	store := answers.NewPostgres(pool)
-	return API{Intake: answers.Intake{Store: store, Rules: testRules{}}, Gate: testGate{id}, Now: time.Now}, id
+	return API{Intake: answers.Intake{Store: store, Rules: testRules{}}, Reviews: store, Gate: testGate{id}, Now: time.Now}, id
 }
 
 func call(t *testing.T, mux *http.ServeMux, method, path, body, token, key string, want int) *httptest.ResponseRecorder {

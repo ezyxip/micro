@@ -24,13 +24,15 @@ type Gate interface {
 }
 
 type API struct {
-	Intake answers.Intake
-	Gate   Gate
-	Now    func() time.Time
+	Intake  answers.Intake
+	Reviews Reviews
+	Gate    Gate
+	Now     func() time.Time
 }
 
 func (api API) RegisterPublic(mux *http.ServeMux) {
-	mux.HandleFunc("POST /v1/tournaments/{tournament}/games/{game}/answer-sheets", api.accept)
+	mux.HandleFunc("POST "+gamePath+"/answer-sheets", api.accept)
+	api.registerReview(mux)
 }
 
 func (api API) accept(w http.ResponseWriter, r *http.Request) {
@@ -123,6 +125,10 @@ func fail(w http.ResponseWriter, err error) {
 		return
 	}
 	switch {
+	case errors.Is(err, answers.ErrNotFound):
+		problem(w, http.StatusNotFound, "not_found")
+	case errors.Is(err, answers.ErrRevisionConflict):
+		problem(w, http.StatusConflict, "revision_conflict")
 	case errors.Is(err, answers.ErrIntakeClosed):
 		problem(w, http.StatusConflict, "intake_closed")
 	case errors.Is(err, answers.ErrTeamNotAdmitted):

@@ -19,7 +19,7 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	closeDB, err := registerAnswers(ctx, mux)
+	internal, closeDB, err := setupAnswers(ctx, mux)
 	if err != nil {
 		slog.Error("answers configuration failed", "error", err)
 		os.Exit(1)
@@ -31,7 +31,12 @@ func main() {
 	}
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: time.Minute}
-	failed := make(chan error, 1)
+	failed := make(chan error, 2)
+	if internal != nil {
+		go func() {
+			failed <- internal.ListenAndServeTLS(os.Getenv("ANSWERS_TLS_CERT_FILE"), os.Getenv("ANSWERS_TLS_KEY_FILE"))
+		}()
+	}
 	go func() { failed <- srv.ListenAndServe() }()
 	select {
 	case err := <-failed:
@@ -42,7 +47,11 @@ func main() {
 	case <-ctx.Done():
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if err := srv.Shutdown(shutdown); err != nil {
+		err := srv.Shutdown(shutdown)
+		if internal != nil {
+			err = errors.Join(err, internal.Shutdown(shutdown))
+		}
+		if err != nil {
 			slog.Error("HTTP shutdown failed", "error", err)
 			os.Exit(1)
 		}
