@@ -1,3 +1,9 @@
+x-auth: &auth
+  APP_ENV: ${APP_ENV:?Set APP_ENV}
+  AUTH_ISSUER: ${AUTH_ISSUER:?Set AUTH_ISSUER}
+  AUTH_JWKS_URL: ${AUTH_JWKS_URL:?Set AUTH_JWKS_URL}
+  SERVICE_CA_FILE: /run/micro/ca.pem
+
 x-runtime: &runtime
   init: true
   restart: unless-stopped
@@ -9,16 +15,73 @@ x-runtime: &runtime
 services:
   answers:
     <<: *runtime
+    environment:
+      <<: *auth
+      AUTH_AUDIENCE: ${ANSWERS_AUTH_AUDIENCE:?Set ANSWERS_AUTH_AUDIENCE}
+      ANSWERS_TLS_CERT_FILE: /run/micro/cert.pem
+      ANSWERS_TLS_KEY_FILE: /run/micro/key.pem
+      ANSWERS_INTERNAL_ADDR: ":8443"
+      ANSWERS_CLIENT_CA_FILE: /run/micro/ca.pem
+      ACCESS_INTERNAL_URL: "https://access:8443"
+      ANSWERS_RULES_FILE: "/run/micro/rules.json"
+      DATABASE_URL: ${ANSWERS_DATABASE_URL:?Set ANSWERS_DATABASE_URL}
+      S3_ENDPOINT: ${S3_ENDPOINT:?Set S3_ENDPOINT}
+      S3_BUCKET: ${S3_BUCKET:?Set S3_BUCKET}
+      AWS_REGION: ${AWS_REGION:?Set AWS_REGION}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?Set AWS_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?Set AWS_SECRET_ACCESS_KEY}
+    volumes:
+      - "${ANSWERS_CONFIG_DIR:?Set ANSWERS_CONFIG_DIR}:/run/micro:ro"
     image: ghcr.io/ezyxip/micro-answers@${ANSWERS_DIGEST:?Set verified answers digest}
     ports:
       - "127.0.0.1:${ANSWERS_PORT:-8080}:8080"
   appeals:
     <<: *runtime
+    environment:
+      <<: *auth
+      AUTH_AUDIENCE: ${APPEALS_AUTH_AUDIENCE:?Set APPEALS_AUTH_AUDIENCE}
+      APPEALS_TLS_CERT_FILE: /run/micro/cert.pem
+      APPEALS_TLS_KEY_FILE: /run/micro/key.pem
+      ACCESS_INTERNAL_URL: "https://access:8443"
+      APPEALS_RULES_FILE: "/run/micro/rules.json"
+      ANSWERS_INTERNAL_URL: "https://answers:8443"
+      DATABASE_URL: ${APPEALS_DATABASE_URL:?Set APPEALS_DATABASE_URL}
+    volumes:
+      - "${APPEALS_CONFIG_DIR:?Set APPEALS_CONFIG_DIR}:/run/micro:ro"
     image: ghcr.io/ezyxip/micro-appeals@${APPEALS_DIGEST:?Set verified appeals digest}
     ports:
       - "127.0.0.1:${APPEALS_PORT:-8081}:8080"
   access:
     <<: *runtime
+    environment:
+      <<: *auth
+      AUTH_AUDIENCE: ${ACCESS_AUTH_AUDIENCE:?Set ACCESS_AUTH_AUDIENCE}
+      ACCESS_TLS_CERT_FILE: /run/micro/cert.pem
+      ACCESS_TLS_KEY_FILE: /run/micro/key.pem
+      ACCESS_INTERNAL_ADDR: ":8443"
+      ACCESS_CLIENT_CA_FILE: /run/micro/ca.pem
+      DATABASE_URL: ${ACCESS_DATABASE_URL:?Set ACCESS_DATABASE_URL}
+    volumes:
+      - "${ACCESS_CONFIG_DIR:?Set ACCESS_CONFIG_DIR}:/run/micro:ro"
     image: ghcr.io/ezyxip/micro-access@${ACCESS_DIGEST:?Set verified access digest}
     ports:
       - "127.0.0.1:${ACCESS_PORT:-8082}:8080"
+
+  appeals-worker:
+    command: ["worker"]
+    init: true
+    read_only: true
+    healthcheck:
+      disable: true
+    environment:
+      DATABASE_URL: ${APPEALS_DATABASE_URL:?Set APPEALS_DATABASE_URL}
+      SERVICE_CA_FILE: /run/micro/ca.pem
+      APPEALS_TLS_CERT_FILE: /run/micro/cert.pem
+      APPEALS_TLS_KEY_FILE: /run/micro/key.pem
+      ANSWERS_INTERNAL_URL: https://answers:8443
+    volumes:
+      - "${APPEALS_CONFIG_DIR:?Set APPEALS_CONFIG_DIR}:/run/micro:ro"
+    image: ghcr.io/ezyxip/micro-appeals@${APPEALS_DIGEST:?Set verified appeals digest}
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
