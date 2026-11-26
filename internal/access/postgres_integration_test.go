@@ -102,8 +102,10 @@ func TestPostgresConcurrentAdminRemoval(t *testing.T) {
 	}
 	close(start)
 	first, second := <-result, <-result
-	if !(first == nil && errors.Is(second, ErrLastAdministrator) ||
-		second == nil && errors.Is(first, ErrLastAdministrator)) {
+	if second == nil {
+		first, second = second, first
+	}
+	if first != nil || !errors.Is(second, ErrLastAdministrator) {
 		t.Fatalf("expected one success and one last-administrator conflict, got %v and %v", first, second)
 	}
 }
