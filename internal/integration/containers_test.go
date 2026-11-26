@@ -163,14 +163,27 @@ func (s *stack) leaderFor(team string) {
 
 func (s *stack) sheet(team, key string) (url, version string) {
 	s.t.Helper()
+	url = s.acceptSheet(team, key)
+	return url, s.recordCheck(url)
+}
+
+func (s *stack) acceptSheet(team, key string) string {
+	s.t.Helper()
 	game := s.answers + s.path() + "/games/game"
 	body := `{"teamParticipationId":"` + team + `","answers":[{"taskCode":"q","value":"x"}]}`
 	sheet := parse[struct{ ID string }](s.t, s.json(http.MethodPost, game+"/answer-sheets", s.operator, key, body, 201))
-	url = game + "/team-participations/" + team + "/answer-sheets/" + sheet.ID
+	if sheet.ID == "" {
+		s.t.Fatal("missing sheet id")
+	}
+	return game + "/team-participations/" + team + "/answer-sheets/" + sheet.ID
+}
+
+func (s *stack) recordCheck(url string) string {
+	s.t.Helper()
 	initial := parse[struct{ CheckVersionID string }](s.t, s.json(http.MethodPost, url+"/checks", s.operator, "",
 		`{"findings":[{"taskCode":"q","verdict":"incorrect"}]}`, 201))
-	if sheet.ID == "" || initial.CheckVersionID == "" {
-		s.t.Fatal("missing sheet or version id")
+	if initial.CheckVersionID == "" {
+		s.t.Fatal("missing version id")
 	}
-	return url, initial.CheckVersionID
+	return initial.CheckVersionID
 }

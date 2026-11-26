@@ -57,4 +57,7 @@ test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '
 s3 -X DELETE "$scan_key" >/dev/null
 export TEST_SCAN_ENDPOINT="http://$scan_address" TEST_SCAN_BUCKET=scans
 export TEST_SCAN_ACCESS_KEY="$scan_access_key" TEST_SCAN_SECRET_KEY="$scan_secret_key"
-go test -p 1 -race -count=1 -tags=integration ./...
+# Repository tests inspect their own outbox rows before a real worker starts.
+go test -p 1 -race -count=1 -tags=integration -skip '^TestContainerWorkflow$' ./...
+compose up -d --wait --wait-timeout 120 appeals-worker
+go test -race -count=1 -tags=integration -run '^TestContainerWorkflow$' ./internal/integration
