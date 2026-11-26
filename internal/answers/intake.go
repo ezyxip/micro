@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 var (
@@ -129,6 +130,9 @@ func intakeErrors(input IntakeInput, actorID, key string) []FieldError {
 		case seen[answer.TaskCode]:
 			fields = append(fields, FieldError{field, "duplicate_task"})
 		}
+		if !utf8.ValidString(answer.Value) || strings.ContainsRune(answer.Value, 0) {
+			fields = append(fields, FieldError{fmt.Sprintf("answers[%d].value", index), "invalid_text"})
+		}
 		seen[answer.TaskCode] = true
 	}
 	return fields
@@ -136,5 +140,5 @@ func intakeErrors(input IntakeInput, actorID, key string) []FieldError {
 
 // ValidID defines the accepted form of an opaque identifier in answers.
 func ValidID(value string) bool {
-	return value != "" && len(value) <= 256 && strings.TrimSpace(value) == value && !strings.ContainsRune(value, 0)
+	return value != "" && utf8.ValidString(value) && len(value) <= 256 && strings.TrimSpace(value) == value && !strings.ContainsRune(value, 0)
 }
