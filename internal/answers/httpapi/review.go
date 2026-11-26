@@ -15,6 +15,7 @@ type Reviews interface {
 	History(context.Context, answers.GameScope, string, int64) ([]answers.CheckVersion, error)
 	Record(context.Context, answers.CheckCommand) (answers.CheckVersion, error)
 	Correct(context.Context, answers.CheckCommand) (answers.CheckVersion, error)
+	ApplyAppeal(context.Context, string, answers.AppealCorrection, time.Time) (string, error)
 	CheckReference(context.Context, string, string, string) (answers.CheckRef, error)
 }
 

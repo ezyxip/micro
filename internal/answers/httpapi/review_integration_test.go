@@ -3,6 +3,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -117,4 +118,36 @@ func testReferenceTLS(t *testing.T, api API, path, sheetID, versionID string) {
 			t.Fatalf("unexpected reference %+v status=%d err=%v", ref, response.StatusCode, err)
 		}
 	}
+	// Execute through the same verified TLS peer and confirm an HTTP replay.
+	scope := strings.Split(path, "/")
+	payload, err := json.Marshal(map[string]any{
+		"tournamentId": scope[4], "teamParticipationId": scope[6], "contestedCheckVersionId": versionID,
+		"decision": map[string]any{"actorId": "commission", "decidedAt": time.Now().UTC(),
+			"changes": []map[string]string{{"taskCode": "q", "comment": "approved"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recorded string
+	for range 2 {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPut, server.URL+"/internal/v1/appeal-corrections/a1", bytes.NewReader(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var applied struct{ CheckVersionID string }
+		err = json.NewDecoder(response.Body).Decode(&applied)
+		if closeErr := response.Body.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+		if response.StatusCode != 200 || err != nil || applied.CheckVersionID == "" ||
+			(recorded != "" && recorded != applied.CheckVersionID) {
+			t.Fatalf("unexpected correction status=%d value=%+v err=%v", response.StatusCode, applied, err)
+		}
+		recorded = applied.CheckVersionID
+	}
+
 }

@@ -29,6 +29,7 @@ type CheckVersion struct {
 	ID                string         `json:"checkVersionId"`
 	AnswerSheetID     string         `json:"answerSheetId"`
 	Revision          int64          `json:"revision"`
+	AppealID          string         `json:"appealId,omitempty"`
 	PreviousVersionID string         `json:"previousCheckVersionId,omitempty"`
 	Findings          []CheckFinding `json:"findings"`
 	AuthorID          string         `json:"actorId"`
