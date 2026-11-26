@@ -43,7 +43,7 @@
 
 ## Подтверждение
 
-`internal/servicehttp/http_integration_test.go` проверяет HTTP-контракт трёх настоящих контейнеров через `deploy/integration-test.sh`
+Тесты `cmd/<service>/api/main_integration_test.go` проверяют HTTP-контракт настоящих контейнеров через `deploy/integration-test.sh`
 Тестовых данных пока нет, требования к их созданию и очистке реализуются вместе с будущими интеграциями
 Изоляция и запуск описаны в [ADR 0002](0002-runtime-and-environments.md), разделение сервисов в [ADR 0003](0003-three-services.md)
 

@@ -52,6 +52,9 @@ check:
 
 .PHONY: dev down reset integration-test
 dev:
+	docker compose up -d --wait postgres
+	docker compose build answers appeals access
+	@set -e; for service in answers appeals access; do docker compose run --rm --no-deps "$$service" migrate; done
 	docker compose up --build --watch
 
 down:
