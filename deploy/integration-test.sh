@@ -10,7 +10,7 @@ cleanup() { compose down --volumes --remove-orphans; }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-compose up -d --wait --wait-timeout 120 postgres
+compose up -d --wait --wait-timeout 120 postgres scan-storage
 compose build answers appeals access
 for service in answers appeals access; do
     compose run --rm --no-deps "$service" migrate
@@ -26,4 +26,19 @@ for service in answers appeals access; do
     export "TEST_${name}_URL=http://$address"
     export "TEST_${name}_DSN=postgres://$service:$service-local@$db_address/$service?sslmode=disable"
 done
+scan_address=$(compose port scan-storage 8333)
+case "$scan_address" in *:*) ;; *) scan_address="127.0.0.1:$scan_address" ;; esac
+scan_bucket="http://$scan_address/scans"
+scan_key="$scan_bucket/integration-$project"
+scan_access_key=$(compose exec -T scan-storage printenv AWS_ACCESS_KEY_ID)
+scan_secret_key=$(compose exec -T scan-storage printenv AWS_SECRET_ACCESS_KEY)
+s3() {
+    curl --silent --show-error --fail --max-time 5 \
+        --aws-sigv4 'aws:amz:us-east-1:s3' --user "$scan_access_key:$scan_secret_key" "$@"
+}
+s3 --retry 20 --retry-delay 1 --retry-max-time 45 --retry-all-errors "$scan_bucket" >/dev/null
+s3 -X PUT --data-binary 'scan fixture' "$scan_key" >/dev/null
+test "$(s3 "$scan_key")" = 'scan fixture'
+test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$scan_key")" = 403
+s3 -X DELETE "$scan_key" >/dev/null
 go test -race -count=1 -tags=integration ./...
