@@ -15,6 +15,7 @@
 - [Запуск и окружения](doc/decisions/0002-runtime-and-environments.md)
 - [Разделение на три сервиса](doc/decisions/0003-three-services.md)
 - [Решения и допущения по открытым вопросам домена (Д1, Д3, Д6)](doc/decisions/0004-domain-hotspots-d1-d3-d6.md)
+- [PostgreSQL и миграции](doc/decisions/0005-postgres-and-migrations.md)
 
 ## Требования
 
@@ -36,7 +37,7 @@ Go версии из `go.mod`, Git и Make
 | `make vet` | Стандартный статический анализ |
 | `make lint` | Дополнительный статический анализ |
 | `make test` | Тесты без кэша с детектором гонок |
-| `make integration-test` | Сборка и HTTP-проверка трёх настоящих контейнеров |
+| `make integration-test` | Проверка миграций, изоляции БД и HTTP трёх контейнеров |
 | `make build` | Проверка сборки пакетов без выпуска бинарников |
 | `make vuln` | Проверка известных уязвимостей |
 
@@ -56,7 +57,9 @@ Go версии из `go.mod`, Git и Make
 
 Нужны Docker Engine и Docker Compose v2.22 или новее с поддержкой Watch и `up --wait`
 
-- `make dev` запускает три сервиса и пересобирает их при изменениях исходников
+- `make dev` запускает PostgreSQL с тремя БД и ролями, применяет миграции и включает Compose Watch для API
+- После изменения SQL перезапустите `make dev`, чтобы применить миграции до запуска API
+- Для ручного применения миграций используйте `docker compose run --rm access migrate` после сборки образа. Для двух других БД укажите `answers` или `appeals`
 - Healthcheck answers доступен на `http://localhost:8080/healthz`, appeals на порту `8081`, access на порту `8082`
 - `make down` останавливает стенд без удаления данных
 - `make reset` удаляет локальные тома, команда намеренно разрушительная
