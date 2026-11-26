@@ -16,7 +16,9 @@ import (
 
 type Repository interface {
 	Read(context.Context, string) (*access.Tournament, error)
-	Update(context.Context, string, func(*access.Tournament) error) error
+	UpdateAudited(context.Context, string, access.AuditRecord, func(*access.Tournament) error) error
+	RecordDenied(context.Context, string, access.AuditRecord) error
+	Audit(context.Context, string, int64, int) ([]access.AuditEntry, error)
 }
 
 type Identity interface {
@@ -71,9 +73,23 @@ func (api *API) authorize(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusServiceUnavailable, "unavailable")
 		return
 	}
+	allowed := tournament.Authorize(request.Subject, request.Action, scope)
+	if !allowed {
+		objectID := scope.TournamentID
+		if scope.TeamParticipationID != "" {
+			objectID = scope.TeamParticipationID
+		}
+		if err := api.repository.RecordDenied(ctx, scope.TournamentID, access.AuditRecord{
+			ActorID: request.Subject, ObjectType: kind, ObjectID: objectID,
+			Action: string(request.Action), Reason: "missing_permission",
+		}); err != nil {
+			problem(w, http.StatusServiceUnavailable, "unavailable")
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, struct {
 		Allowed bool `json:"allowed"`
-	}{Allowed: tournament.Authorize(request.Subject, request.Action, scope)})
+	}{Allowed: allowed})
 }
 
 func fromService(r *http.Request, names ...string) bool {

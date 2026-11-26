@@ -23,6 +23,10 @@ func (p *Postgres) Read(ctx context.Context, tournamentID string) (*Tournament, 
 // Update serializes writers per tournament before reading existing roles.
 // The callback must only mutate the supplied aggregate and must not perform I/O.
 func (p *Postgres) Update(ctx context.Context, tournamentID string, mutate func(*Tournament) error) error {
+	return p.update(ctx, tournamentID, mutate, nil)
+}
+
+func (p *Postgres) update(ctx context.Context, tournamentID string, mutate func(*Tournament) error, audit *AuditRecord) error {
 	if !validID(tournamentID) {
 		return ErrInvalidInput
 	}
@@ -41,7 +45,13 @@ func (p *Postgres) Update(ctx context.Context, tournamentID string, mutate func(
 		if err := mutate(tournament); err != nil {
 			return err
 		}
-		return storeTournament(ctx, tx, tournament)
+		if err := storeTournament(ctx, tx, tournament); err != nil {
+			return err
+		}
+		if audit != nil {
+			return insertAudit(ctx, tx, tournamentID, *audit)
+		}
+		return nil
 	})
 }
 
