@@ -41,4 +41,6 @@ s3 -X PUT --data-binary 'scan fixture' "$scan_key" >/dev/null
 test "$(s3 "$scan_key")" = 'scan fixture'
 test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$scan_key")" = 403
 s3 -X DELETE "$scan_key" >/dev/null
+export TEST_SCAN_ENDPOINT="http://$scan_address" TEST_SCAN_BUCKET=scans
+export TEST_SCAN_ACCESS_KEY="$scan_access_key" TEST_SCAN_SECRET_KEY="$scan_secret_key"
 go test -race -count=1 -tags=integration ./...

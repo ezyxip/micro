@@ -1,0 +1,51 @@
+package answers
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+type Attachment struct {
+	ID          string    `json:"id"`
+	SheetID     string    `json:"answerSheetId"`
+	ContentType string    `json:"contentType"`
+	Size        int64     `json:"sizeBytes"`
+	ActorID     string    `json:"uploadedBy"`
+	UploadedAt  time.Time `json:"uploadedAt"`
+}
+
+func (p *Postgres) ReserveAttachment(ctx context.Context, a Attachment) error {
+	_, err := p.pool.Exec(ctx, `INSERT INTO app.answer_sheet_attachments
+		(id,answer_sheet_id,content_type,uploaded_by,uploaded_at) VALUES($1,$2,$3,$4,$5)`, a.ID, a.SheetID, a.ContentType, a.ActorID, a.UploadedAt)
+	return err
+}
+
+func (p *Postgres) FinishAttachment(ctx context.Context, id string, size int64) error {
+	tag, err := p.pool.Exec(ctx, "UPDATE app.answer_sheet_attachments SET size_bytes=$2 WHERE id=$1 AND size_bytes IS NULL", id, size)
+	if err == nil && tag.RowsAffected() != 1 {
+		return ErrNotFound
+	}
+	return err
+}
+
+// CancelAttachment removes only a pending upload. A completed object must
+// survive an ambiguous commit acknowledgement from PostgreSQL.
+func (p *Postgres) CancelAttachment(ctx context.Context, id string) (bool, error) {
+	tag, err := p.pool.Exec(ctx, "DELETE FROM app.answer_sheet_attachments WHERE id=$1 AND size_bytes IS NULL", id)
+	return tag.RowsAffected() == 1, err
+}
+
+func (p *Postgres) Attachment(ctx context.Context, sheet, id string) (Attachment, error) {
+	var a Attachment
+	err := p.pool.QueryRow(ctx, `SELECT id,answer_sheet_id,content_type,size_bytes,uploaded_by,uploaded_at
+		FROM app.answer_sheet_attachments WHERE answer_sheet_id=$1 AND id=$2 AND size_bytes IS NOT NULL`, sheet, id).
+		Scan(&a.ID, &a.SheetID, &a.ContentType, &a.Size, &a.ActorID, &a.UploadedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Attachment{}, ErrNotFound
+	}
+	a.UploadedAt = a.UploadedAt.UTC()
+	return a, err
+}
