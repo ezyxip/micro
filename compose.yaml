@@ -1,3 +1,7 @@
+x-scan-credentials: &scan-credentials
+  AWS_ACCESS_KEY_ID: micro-scans
+  AWS_SECRET_ACCESS_KEY: local-scan-storage-only
+
 x-runtime: &runtime
   init: true
   stop_grace_period: 15s
@@ -15,6 +19,14 @@ x-runtime: &runtime
         path: ./migrations
 
 services:
+  scan-storage:
+    image: chrislusf/seaweedfs:4.55
+    command: ["mini", "-dir=/data"]
+    environment:
+      <<: *scan-credentials
+      S3_BUCKET: scans
+    volumes:
+      - scan-data:/data
   postgres:
     image: postgres:17-alpine
     environment:
@@ -30,6 +42,10 @@ services:
   answers:
     <<: *runtime
     environment:
+      <<: *scan-credentials
+      AWS_REGION: us-east-1
+      S3_ENDPOINT: http://scan-storage:8333
+      S3_BUCKET: scans
       DATABASE_URL: postgres://answers:answers-local@postgres:5432/answers?sslmode=disable
     build:
       context: .
@@ -57,3 +73,4 @@ services:
 
 volumes:
   postgres-data:
+  scan-data:

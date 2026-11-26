@@ -1,3 +1,7 @@
+x-scan-credentials: &scan-credentials
+  AWS_ACCESS_KEY_ID: micro-scans
+  AWS_SECRET_ACCESS_KEY: local-scan-storage-only
+
 x-runtime: &runtime
   ports:
     - "127.0.0.1::8080"
@@ -11,6 +15,16 @@ x-runtime: &runtime
   stop_grace_period: 15s
 
 services:
+  scan-storage:
+    image: chrislusf/seaweedfs:4.55
+    command: ["mini", "-dir=/data"]
+    environment:
+      <<: *scan-credentials
+      S3_BUCKET: scans
+    volumes:
+      - scan-data:/data
+    ports:
+      - "127.0.0.1::8333"
   postgres:
     image: postgres:17-alpine
     environment:
@@ -28,6 +42,10 @@ services:
   answers:
     <<: *runtime
     environment:
+      <<: *scan-credentials
+      AWS_REGION: us-east-1
+      S3_ENDPOINT: http://scan-storage:8333
+      S3_BUCKET: scans
       DATABASE_URL: postgres://answers:answers-local@postgres:5432/answers?sslmode=disable
     image: ${TEST_IMAGE_PREFIX:?Set isolated test image prefix}-answers:${IMAGE_TAG:-test}
     build:
@@ -52,3 +70,4 @@ services:
 
 volumes:
   postgres-data:
+  scan-data:
