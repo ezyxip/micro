@@ -13,7 +13,7 @@ import (
 
 	"github.com/ezyxip/micro/internal/access"
 	"github.com/ezyxip/micro/internal/access/httpapi"
-	"github.com/ezyxip/micro/internal/access/identity"
+	"github.com/ezyxip/micro/internal/identity"
 )
 
 func accessAPI(ctx context.Context) (*httpapi.API, func(), error) {

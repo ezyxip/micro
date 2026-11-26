@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/ezyxip/micro/internal/access"
-	"github.com/ezyxip/micro/internal/access/identity"
+	"github.com/ezyxip/micro/internal/identity"
 )
 
 type testIdentity struct{}

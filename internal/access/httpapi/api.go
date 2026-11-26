@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/ezyxip/micro/internal/access"
-	"github.com/ezyxip/micro/internal/access/identity"
+	"github.com/ezyxip/micro/internal/identity"
 )
 
 type Repository interface {
