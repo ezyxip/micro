@@ -17,6 +17,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -88,10 +89,10 @@ func generate(root string, now time.Time) error {
 	open, close := now.Add(-time.Hour).Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339)
 	window := fmt.Sprintf(`{"tournamentId":"integration","gameId":"game","opensAt":"%s","closesAt":"%s"`, open, close)
 	if err := os.WriteFile(filepath.Join(root, "answers", "rules.json"),
-		[]byte("["+window+`,"admittedTeamParticipationIds":["team","other"]}]`), 0644); err != nil {
+		[]byte("["+window+`,"admittedTeamParticipationIds":["team","other"]},`+strings.Replace(window, `"integration"`, `"authorization"`, 1)+`,"admittedTeamParticipationIds":["team","other"]}]`), 0644); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(root, "appeals", "rules.json"), []byte(`{"windows":[`+window+"}]}"), 0644)
+	return os.WriteFile(filepath.Join(root, "appeals", "rules.json"), []byte(`{"windows":[`+window+"},"+strings.Replace(window, `"integration"`, `"authorization"`, 1)+"}]}"), 0644)
 }
 
 func certificate(name string, serial int64, now time.Time) *x509.Certificate {
