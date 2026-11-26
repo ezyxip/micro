@@ -10,6 +10,9 @@ import (
 )
 
 func (api *API) RegisterPublic(mux *http.ServeMux) {
+	mux.HandleFunc("GET /v1/tournaments/{tournament}/committee", api.committee)
+	mux.HandleFunc("GET /v1/tournaments/{tournament}/me", api.self)
+	mux.HandleFunc("GET /v1/tournaments/{tournament}/me/actions", api.actions)
 	mux.HandleFunc("PUT /v1/tournaments/{tournament}/committee/{user}/roles/{role}", api.assignRole)
 	mux.HandleFunc("DELETE /v1/tournaments/{tournament}/committee/{user}/roles/{role}", api.revokeRole)
 	mux.HandleFunc("DELETE /v1/tournaments/{tournament}/committee/{user}", api.removeMember)
