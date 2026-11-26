@@ -16,6 +16,7 @@ import (
 
 	"github.com/ezyxip/micro/internal/answers"
 	"github.com/ezyxip/micro/internal/answers/httpapi"
+	"github.com/ezyxip/micro/internal/answers/s3scans"
 )
 
 type intakeWindow struct {
@@ -129,6 +130,14 @@ func setupAnswers(ctx context.Context, mux *http.ServeMux) (*http.Server, func()
 	}
 	store := answers.NewPostgres(pool)
 	api := httpapi.API{Intake: answers.Intake{Store: store, Rules: rules}, Reviews: store, Gate: gate, Now: time.Now}
+	if endpoint := os.Getenv("S3_ENDPOINT"); endpoint != "" {
+		storage, err := s3scans.New(endpoint, os.Getenv("S3_BUCKET"), os.Getenv("AWS_REGION"), os.Getenv("AWS_ACCESS_KEY_ID"), os.Getenv("AWS_SECRET_ACCESS_KEY"))
+		if err != nil {
+			pool.Close()
+			return nil, nil, err
+		}
+		api.Attachments, api.ScanObjects = store, storage
+	}
 	internal, err := internalServer(api)
 	if err != nil {
 		pool.Close()

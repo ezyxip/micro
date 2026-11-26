@@ -24,15 +24,18 @@ type Gate interface {
 }
 
 type API struct {
-	Intake  answers.Intake
-	Reviews Reviews
-	Gate    Gate
-	Now     func() time.Time
+	Intake      answers.Intake
+	Reviews     Reviews
+	Attachments Attachments
+	ScanObjects ScanObjects
+	Gate        Gate
+	Now         func() time.Time
 }
 
 func (api API) RegisterPublic(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+gamePath+"/answer-sheets", api.accept)
 	api.registerReview(mux)
+	api.registerScans(mux)
 }
 
 func (api API) accept(w http.ResponseWriter, r *http.Request) {

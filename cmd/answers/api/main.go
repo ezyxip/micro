@@ -30,7 +30,7 @@ func main() {
 		addr = ":8080"
 	}
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: time.Minute}
+		ReadTimeout: 50 * time.Second, WriteTimeout: 50 * time.Second, IdleTimeout: time.Minute}
 	failed := make(chan error, 2)
 	if internal != nil {
 		go func() {
