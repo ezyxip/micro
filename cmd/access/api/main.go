@@ -25,6 +25,9 @@ func main() {
 		os.Exit(1)
 	}
 	defer closeDB()
+	if api != nil {
+		api.RegisterPublic(mux)
+	}
 	internal, err := internalServer(api)
 	if err != nil {
 		slog.Error("internal listener configuration failed", "error", err)
