@@ -26,4 +26,5 @@ for service in answers appeals access; do
     export "TEST_${name}_URL=http://$address"
     export "TEST_${name}_DSN=postgres://$service:$service-local@$db_address/$service?sslmode=disable"
 done
-go test -race -count=1 -tags=integration ./...
+# The stub worker can lease any due row. Run packages serially in this database.
+go test -p 1 -race -count=1 -tags=integration ./...

@@ -59,6 +59,8 @@ func (w *Worker) Run(ctx context.Context) error {
 }
 
 func (w *Worker) step(ctx context.Context) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
 	job := delivery{owner: rand.Text()}
 	err := w.store.pool.QueryRow(ctx, `WITH next AS (
 			SELECT appeal_id FROM app.correction_outbox WHERE status='pending'
