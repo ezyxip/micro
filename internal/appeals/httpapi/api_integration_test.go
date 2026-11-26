@@ -22,9 +22,9 @@ type fixtures struct{}
 
 func (fixtures) Authorize(_ context.Context, bearer, action string, scope appeals.Scope) (string, error) {
 	switch {
-	case bearer == "Bearer leader" && action == "appeal:create" && scope.TeamParticipationID == "team":
+	case bearer == "Bearer leader" && (action == "appeal:create" || action == "appeal:read") && scope.TeamParticipationID == "team":
 		return "leader", nil
-	case bearer == "Bearer commission" && action == "appeal:decide":
+	case bearer == "Bearer commission" && (action == "appeal:decide" || action == "appeal:read"):
 		return "commission", nil
 	case bearer == "":
 		return "", ErrUnauthenticated
@@ -61,7 +61,7 @@ func TestAppealHTTP(t *testing.T) {
 		}
 	})
 	store := appeals.NewPostgres(pool)
-	api := API{Intake: appeals.Intake{Store: store, Versions: fixtures{}, Window: fixtures{}}, Decisions: store, Gate: fixtures{}, Now: time.Now}
+	api := API{Intake: appeals.Intake{Store: store, Versions: fixtures{}, Window: fixtures{}}, Decisions: store, Views: store, Gate: fixtures{}, Now: time.Now}
 	mux := http.NewServeMux()
 	api.Register(mux)
 	base := "/v1/tournaments/" + id + "/appeals"
@@ -101,4 +101,42 @@ func TestAppealHTTP(t *testing.T) {
 	if err := json.Unmarshal(body, &result); err != nil || result.Appeal.Status != appeals.Upheld || result.Decision.ActorID != "commission" {
 		t.Fatalf("unexpected resolution %+v, %v", result, err)
 	}
+	read := func(path, token string, status int) string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		result := httptest.NewRecorder()
+		mux.ServeHTTP(result, req)
+		if result.Code != status {
+			t.Fatalf("GET %s got %d want %d: %s", path, result.Code, status, result.Body)
+		}
+		return result.Body.String()
+	}
+	read(base+"/queue", "leader", 403)
+	read(base+"/mine?teamParticipationId=foreign", "leader", 403)
+	read(base+"/"+b.ID+"?teamParticipationId=foreign", "commission", 404)
+	read("/v1/tournaments/foreign/appeals/"+b.ID, "commission", 404)
+	queue := read(base+"/queue?status=rejected", "commission", 200)
+	if !strings.Contains(queue, a.ID) || strings.Contains(queue, b.ID) {
+		t.Fatalf("unexpected queue %s", queue)
+	}
+	mine := read(base+"/mine?teamParticipationId=team", "leader", 200)
+	if !strings.Contains(mine, a.ID) || !strings.Contains(mine, b.ID) {
+		t.Fatalf("unexpected personal list %s", mine)
+	}
+	card := read(base+"/"+b.ID+"?teamParticipationId=team", "leader", 200)
+	if !strings.Contains(card, "pending_correction") || !strings.Contains(card, "commission") {
+		t.Fatalf("unexpected card %s", card)
+	}
+	if !strings.Contains(read(base+"/"+a.ID, "commission", 200), `"executionStatus":"rejected"`) {
+		t.Fatal("rejected card lacks status")
+	}
+	var decisions, outbox int
+	err = pool.QueryRow(t.Context(), `SELECT
+		(SELECT count(*) FROM app.appeal_decisions WHERE appeal_id IN ($1,$2)),
+		(SELECT count(*) FROM app.correction_outbox WHERE appeal_id IN ($1,$2))`, a.ID, b.ID).Scan(&decisions, &outbox)
+	if err != nil || decisions != 2 || outbox != 1 {
+		t.Fatalf("read affected state: %d %d %v", decisions, outbox, err)
+	}
+
 }

@@ -48,7 +48,8 @@ func (g devGate) Authorize(_ context.Context, header, action string, scope appea
 		return "", httpapi.ErrUnauthenticated
 	}
 	if scope.TournamentID != g.tournament || !slices.Contains(g.actions, action) ||
-		(action == "appeal:create" && scope.TeamParticipationID != g.team) {
+		(action == "appeal:create" && scope.TeamParticipationID != g.team) ||
+		(action == "appeal:read" && g.team != "" && scope.TeamParticipationID != g.team) {
 		return "", httpapi.ErrForbidden
 	}
 	return g.actor, nil
@@ -141,7 +142,7 @@ func setupAppeals(ctx context.Context, mux *http.ServeMux) (func(), error) {
 		return nil, errors.New("invalid appeals database settings")
 	}
 	store := appeals.NewPostgres(pool)
-	api := httpapi.API{Intake: appeals.Intake{Store: store, Versions: v, Window: w}, Decisions: store, Gate: gate, Now: time.Now}
+	api := httpapi.API{Intake: appeals.Intake{Store: store, Versions: v, Window: w}, Decisions: store, Views: store, Gate: gate, Now: time.Now}
 	api.Register(mux)
 	return pool.Close, nil
 }
