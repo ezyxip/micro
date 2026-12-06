@@ -23,7 +23,22 @@ type Gate interface {
 	Authorize(context.Context, string, string, answers.GameScope) (actorID string, err error)
 }
 
+type SheetReader interface {
+	Sheet(context.Context, answers.GameScope, string) (answers.AnswerSheet, error)
+}
+
+type VersionReader interface {
+	CheckReference(context.Context, string, string, string) (answers.CheckRef, error)
+}
+
+type AppealCorrector interface {
+	ApplyAppeal(context.Context, string, answers.AppealCorrection, time.Time) (string, error)
+}
+
 type API struct {
+	Corrections AppealCorrector
+	Sheets      SheetReader
+	Versions    VersionReader
 	Ready       http.HandlerFunc
 	Intake      answers.Intake
 	Reviews     Reviews

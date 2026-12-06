@@ -55,3 +55,13 @@ func TestLoadRules(t *testing.T) {
 		t.Fatal("duplicate game configuration accepted")
 	}
 }
+
+func TestPartialAccessConfig(t *testing.T) {
+	for _, key := range []string{"ACCESS_INTERNAL_URL", "AUTH_ISSUER", "AUTH_AUDIENCE", "AUTH_JWKS_URL"} {
+		t.Setenv(key, "")
+	}
+	t.Setenv("AUTH_AUDIENCE", "partial")
+	if _, err := loadAccessGate(); err == nil {
+		t.Fatal("partial authorization configuration accepted")
+	}
+}

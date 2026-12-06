@@ -84,7 +84,7 @@ func generate(root string, now time.Time) error {
 	if err := os.WriteFile(filepath.Join(root, "jwt.pem"), encode("RSA PRIVATE KEY", x509.MarshalPKCS1PrivateKey(jwt)), 0600); err != nil {
 		return err
 	}
-	return writeRules(root, now, []string{"integration","authorization"})
+	return writeRules(root, now, []string{"integration", "authorization"})
 }
 
 type testWindow struct {
