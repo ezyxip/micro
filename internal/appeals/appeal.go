@@ -2,15 +2,16 @@
 package appeals
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 var (
@@ -100,11 +101,32 @@ func (i Intake) Submit(ctx context.Context, input Submission, actor, key string,
 	})
 }
 
+// Patch distinguishes an omitted field from a value or an explicit null.
+type Patch[T any] struct {
+	Set   bool
+	Null  bool
+	Value T
+}
+
+func (p Patch[T]) IsZero() bool { return !p.Set }
+
+func (p Patch[T]) MarshalJSON() ([]byte, error) {
+	if p.Null {
+		return []byte("null"), nil
+	}
+	return json.Marshal(p.Value)
+}
+
+func (p *Patch[T]) UnmarshalJSON(data []byte) error {
+	*p = Patch[T]{Set: true, Null: string(data) == "null"}
+	return json.Unmarshal(data, &p.Value)
+}
+
 type Change struct {
-	TaskCode string          `json:"taskCode"`
-	Verdict  json.RawMessage `json:"verdict,omitempty"`
-	Score    json.RawMessage `json:"score,omitempty"`
-	Comment  json.RawMessage `json:"comment,omitempty"`
+	TaskCode string         `json:"taskCode"`
+	Verdict  Patch[string]  `json:"verdict,omitzero"`
+	Score    Patch[float64] `json:"score,omitzero"`
+	Comment  Patch[string]  `json:"comment,omitzero"`
 }
 
 type Decision struct {
@@ -137,44 +159,35 @@ func Decide(current Appeal, status Status, actor, reason string, changes []Chang
 	}
 	changes = slices.Clone(changes)
 	seen := make(map[string]bool, len(changes))
-	for idx, patch := range changes {
+	for _, patch := range changes {
 		if !ValidID(patch.TaskCode) || seen[patch.TaskCode] || !patch.valid() {
 			return Decision{}, ErrInvalid
 		}
 		seen[patch.TaskCode] = true
-		changes[idx].Verdict = bytes.Clone(patch.Verdict)
-		changes[idx].Score = bytes.Clone(patch.Score)
-		changes[idx].Comment = bytes.Clone(patch.Comment)
 	}
 	return Decision{ActorID: actor, DecidedAt: now.UTC().Truncate(time.Microsecond), Changes: changes, Reason: reason}, nil
 }
 
 func (p Change) valid() bool {
-	if len(p.Verdict)+len(p.Score)+len(p.Comment) == 0 {
+	if !p.Verdict.Set && !p.Score.Set && !p.Comment.Set {
 		return false
 	}
-	if len(p.Verdict) != 0 {
-		var verdict string
-		if err := json.Unmarshal(p.Verdict, &verdict); err != nil ||
-			(verdict != "correct" && verdict != "incorrect" && verdict != "partial") {
+	if p.Verdict.Set {
+		switch p.Verdict.Value {
+		case "correct", "incorrect", "partial":
+			if p.Verdict.Null {
+				return false
+			}
+		default:
 			return false
 		}
 	}
-	if len(p.Score) != 0 {
-		var score *float64
-		if err := json.Unmarshal(p.Score, &score); err != nil || (score != nil && *score < 0) {
-			return false
-		}
+	if p.Score.Set && !p.Score.Null && (p.Score.Value < 0 || math.IsNaN(p.Score.Value) || math.IsInf(p.Score.Value, 0)) {
+		return false
 	}
-	if len(p.Comment) != 0 {
-		var comment string
-		if err := json.Unmarshal(p.Comment, &comment); err != nil || strings.ContainsRune(comment, 0) {
-			return false
-		}
-	}
-	return true
+	return !p.Comment.Set || p.Comment.Null || (utf8.ValidString(p.Comment.Value) && !strings.ContainsRune(p.Comment.Value, 0))
 }
 
 func ValidID(id string) bool {
-	return id != "" && len(id) <= 256 && strings.TrimSpace(id) == id && !strings.ContainsRune(id, 0)
+	return id != "" && len(id) <= 256 && utf8.ValidString(id) && strings.TrimSpace(id) == id && !strings.ContainsRune(id, 0)
 }

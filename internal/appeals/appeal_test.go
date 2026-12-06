@@ -2,7 +2,6 @@ package appeals
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -62,9 +61,14 @@ func TestDecide(t *testing.T) {
 	if got, err := Decide(current, Rejected, "commission", "outside rules", nil, now); err != nil || got.Reason != "outside rules" || len(got.Changes) != 0 {
 		t.Fatalf("rejection=%+v err=%v", got, err)
 	}
-	patch := []Change{{TaskCode: "q", Verdict: json.RawMessage(`"correct"`), Score: json.RawMessage("null")}}
+	patch := []Change{{TaskCode: "q", Verdict: Patch[string]{Set: true, Value: "correct"}, Score: Patch[float64]{Set: true, Null: true}, Comment: Patch[string]{Set: true, Null: true}}}
 	if got, err := Decide(current, Upheld, "commission", "", patch, now); err != nil || len(got.Changes) != 1 {
 		t.Fatalf("approval=%+v err=%v", got, err)
+	}
+	for _, invalid := range [][]Change{{patch[0], patch[0]}, {{TaskCode: "q"}}, {{TaskCode: "q", Verdict: Patch[string]{Set: true, Null: true}}}} {
+		if _, err := Decide(current, Upheld, "commission", "", invalid, now); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("invalid patch %+v: %v", invalid, err)
+		}
 	}
 	current.Status = Upheld
 	if _, err := Decide(current, Rejected, "commission", "changed mind", nil, now); !errors.Is(err, ErrDecided) {
