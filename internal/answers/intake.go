@@ -157,7 +157,7 @@ func marshalIntakeFingerprint(input IntakeInput) ([]byte, error) {
 	}
 	payload := payloadV1{input.TournamentID, input.GameID, input.TeamParticipationID, make([]answerV1, 0, len(input.Answers))}
 	for _, answer := range input.Answers {
-		payload.Answers = append(payload.Answers, answerV1{answer.TaskCode, answer.Value})
+		payload.Answers = append(payload.Answers, answerV1(answer))
 	}
 	return json.Marshal(payload)
 }
