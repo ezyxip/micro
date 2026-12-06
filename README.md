@@ -16,6 +16,7 @@
 - [Разделение на три сервиса](doc/decisions/0003-three-services.md)
 - [Решения и допущения по открытым вопросам домена (Д1, Д3, Д6)](doc/decisions/0004-domain-hotspots-d1-d3-d6.md)
 - [PostgreSQL и миграции](doc/decisions/0005-postgres-and-migrations.md)
+- [Хранилище сканов](doc/decisions/0007-scan-storage.md)
 
 ## Требования
 
@@ -37,7 +38,7 @@ Go версии из `go.mod`, Git и Make
 | `make vet` | Стандартный статический анализ |
 | `make lint` | Дополнительный статический анализ |
 | `make test` | Тесты без кэша с детектором гонок |
-| `make integration-test` | Проверка миграций, изоляции БД и HTTP трёх контейнеров |
+| `make integration-test` | Проверка БД, приватного S3 и HTTP трёх сервисов |
 | `make build` | Проверка сборки пакетов без выпуска бинарников |
 | `make vuln` | Проверка известных уязвимостей |
 
@@ -45,7 +46,7 @@ Go версии из `go.mod`, Git и Make
 
 `make integration-test` использует отдельный Compose-проект с динамическими портами, затем удаляет контейнеры, сеть и тома
 
-Текущий healthcheck не создаёт данных, подготовку и очистку данных нужно добавлять вместе с интеграциями
+Проверка S3 использует curl с поддержкой `--aws-sigv4`. Она загружает, читает и удаляет тестовый объект и проверяет отказ при чтении без подписи.
 
 При аварийном завершении хоста оставшиеся проекты видны через `docker compose ls -a`, удалить конкретный тестовый проект можно командой `TEST_IMAGE_PREFIX=unused docker compose -p <micro-test-project> -f deploy/compose.test.yaml down --volumes --remove-orphans`
 
@@ -58,6 +59,7 @@ Go версии из `go.mod`, Git и Make
 Нужны Docker Engine и Docker Compose v2.22 или новее с поддержкой Watch и `up --wait`
 
 - `make dev` запускает PostgreSQL с тремя БД и ролями, применяет миграции и включает Compose Watch для API
+- SeaweedFS поднимает внутренний S3-совместимый бакет `scans` для `answers`. Локальный порт S3 наружу не публикуется
 - После изменения SQL перезапустите `make dev`, чтобы применить миграции до запуска API
 - Для ручного применения миграций используйте `docker compose run --rm access migrate` после сборки образа. Для двух других БД укажите `answers` или `appeals`
 - Healthcheck answers доступен на `http://localhost:8080/healthz`, appeals на порту `8081`, access на порту `8082`
