@@ -28,7 +28,7 @@ func (api API) reference(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Second)
 	defer cancel()
-	ref, err := api.Reviews.CheckReference(ctx, tournament, team, version)
+	ref, err := api.Versions.CheckReference(ctx, tournament, team, version)
 	if errors.Is(err, answers.ErrNotFound) {
 		problem(w, http.StatusNotFound, "check_version_not_found")
 		return

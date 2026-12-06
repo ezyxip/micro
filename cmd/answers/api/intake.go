@@ -128,7 +128,7 @@ func setupAnswers(ctx context.Context, mux *http.ServeMux) (*http.Server, func()
 		return nil, nil, errors.New("invalid answers database configuration")
 	}
 	store := answers.NewPostgres(pool)
-	api := httpapi.API{Intake: answers.Intake{Store: store, Rules: rules}, Reviews: store, Gate: gate, Now: time.Now}
+	api := httpapi.API{Intake: answers.Intake{Store: store, Rules: rules}, Reviews: store, Sheets: store, Versions: store, Gate: gate, Now: time.Now}
 	internal, err := internalServer(api)
 	if err != nil {
 		pool.Close()

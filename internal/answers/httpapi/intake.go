@@ -6,11 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"time"
 
 	"github.com/ezyxip/micro/internal/answers"
+	"github.com/ezyxip/micro/internal/servicehttp"
 )
 
 var (
@@ -23,11 +23,21 @@ type Gate interface {
 	Authorize(context.Context, string, string, answers.GameScope) (actorID string, err error)
 }
 
+type SheetReader interface {
+	Sheet(context.Context, answers.GameScope, string) (answers.AnswerSheet, error)
+}
+
+type VersionReader interface {
+	CheckReference(context.Context, string, string, string) (answers.CheckRef, error)
+}
+
 type API struct {
-	Intake  answers.Intake
-	Reviews Reviews
-	Gate    Gate
-	Now     func() time.Time
+	Sheets   SheetReader
+	Versions VersionReader
+	Intake   answers.Intake
+	Reviews  Reviews
+	Gate     Gate
+	Now      func() time.Time
 }
 
 func (api API) RegisterPublic(mux *http.ServeMux) {
@@ -58,16 +68,18 @@ func (api API) accept(w http.ResponseWriter, r *http.Request) {
 	for i, entry := range payload.Answers {
 		if entry.Value == nil {
 			missing = append(missing, answers.FieldError{Field: fmt.Sprintf("answers[%d].value", i), Code: "required"})
+			entries = append(entries, answers.Answer{TaskCode: entry.TaskCode})
 			continue
 		}
 		entries = append(entries, answers.Answer{TaskCode: entry.TaskCode, Value: *entry.Value})
 	}
+	input := answers.IntakeInput{GameScope: scope, Answers: entries}
+	key := r.Header.Get("Idempotency-Key")
 	if len(missing) > 0 {
-		fail(w, &answers.ValidationError{Fields: missing})
+		fail(w, &answers.ValidationError{Fields: append(answers.IntakeErrors(input, actor, key), missing...)})
 		return
 	}
-	result, err := api.Intake.Submit(ctx, answers.IntakeInput{GameScope: scope, Answers: entries},
-		actor, r.Header.Get("Idempotency-Key"), api.Now())
+	result, err := api.Intake.Submit(ctx, input, actor, key, api.Now())
 	if err != nil {
 		fail(w, err)
 		return
@@ -100,13 +112,9 @@ func (api API) authorize(ctx context.Context, w http.ResponseWriter, r *http.Req
 }
 
 func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10))
-	err := decoder.Decode(dst)
+	err := servicehttp.DecodeJSON(w, r, dst, 256<<10)
 	if err == nil {
-		err = decoder.Decode(new(any))
-		if err == io.EOF {
-			return true
-		}
+		return true
 	}
 	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 		problem(w, http.StatusRequestEntityTooLarge, "body_too_large")
