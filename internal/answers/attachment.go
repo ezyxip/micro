@@ -11,8 +11,8 @@ import (
 const MaxScanSize int64 = 20 << 20
 
 var (
-    ErrScanTooLarge = errors.New("scan exceeds size limit")
-    ErrAttachmentFinalized = errors.New("scan attachment already finalized")
+	ErrScanTooLarge        = errors.New("scan exceeds size limit")
+	ErrAttachmentFinalized = errors.New("scan attachment already finalized")
 )
 
 type Attachment struct {
@@ -32,13 +32,21 @@ func (p *Postgres) ReserveAttachment(ctx context.Context, a Attachment) error {
 
 func (p *Postgres) FinishAttachment(ctx context.Context, id string, size int64) error {
 	tag, err := p.pool.Exec(ctx, "UPDATE app.answer_sheet_attachments SET size_bytes=$2 WHERE id=$1 AND size_bytes IS NULL", id, size)
-    if err != nil || tag.RowsAffected() == 1 { return err }
-    var recordedSize *int64
-    err = p.pool.QueryRow(ctx, "SELECT size_bytes FROM app.answer_sheet_attachments WHERE id=$1", id).Scan(&recordedSize)
-    if errors.Is(err, pgx.ErrNoRows) { return ErrNotFound }
-    if err != nil { return err }
-    if recordedSize != nil && *recordedSize == size { return nil }
-    return ErrAttachmentFinalized
+	if err != nil || tag.RowsAffected() == 1 {
+		return err
+	}
+	var recordedSize *int64
+	err = p.pool.QueryRow(ctx, "SELECT size_bytes FROM app.answer_sheet_attachments WHERE id=$1", id).Scan(&recordedSize)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if recordedSize != nil && *recordedSize == size {
+		return nil
+	}
+	return ErrAttachmentFinalized
 }
 
 // CancelAttachment removes only a pending upload. A completed object must
