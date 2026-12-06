@@ -31,6 +31,7 @@ type Tournament struct {
 	id      string
 	members map[string]map[Role]struct{}
 	leaders map[string]string
+	changed bool
 }
 
 func NewTournament(id string) (*Tournament, error) {
@@ -53,7 +54,10 @@ func (t *Tournament) AssignRole(actor Actor, userID string, role Role) error {
 		roles = make(map[Role]struct{})
 		t.members[userID] = roles
 	}
-	roles[role] = struct{}{}
+	if _, exists := roles[role]; !exists {
+		roles[role] = struct{}{}
+		t.changed = true
+	}
 	return nil
 }
 
@@ -68,7 +72,10 @@ func (t *Tournament) RevokeRole(actor Actor, userID string, role Role) error {
 		return ErrLastAdministrator
 	}
 	roles := t.members[userID]
-	delete(roles, role)
+	if _, exists := roles[role]; exists {
+		delete(roles, role)
+		t.changed = true
+	}
 	if len(roles) == 0 {
 		delete(t.members, userID)
 	}
@@ -85,7 +92,10 @@ func (t *Tournament) RemoveMember(actor Actor, userID string) error {
 	if t.lastAdministrator(userID) {
 		return ErrLastAdministrator
 	}
-	delete(t.members, userID)
+	if _, exists := t.members[userID]; exists {
+		delete(t.members, userID)
+		t.changed = true
+	}
 	return nil
 }
 
@@ -96,7 +106,10 @@ func (t *Tournament) ConfirmLeader(actor Actor, participationID, userID string) 
 	if !t.canManage(actor, ManageTeamLeader) {
 		return ErrForbidden
 	}
-	t.leaders[participationID] = userID
+	if t.leaders[participationID] != userID {
+		t.leaders[participationID] = userID
+		t.changed = true
+	}
 	return nil
 }
 
@@ -110,6 +123,7 @@ func (t *Tournament) RevokeLeader(actor Actor, participationID, userID string) e
 	// A delayed revoke for a former leader must not revoke their replacement.
 	if t.leaders[participationID] == userID {
 		delete(t.leaders, participationID)
+		t.changed = true
 	}
 	return nil
 }
