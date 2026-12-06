@@ -64,6 +64,7 @@ type IntakeRules interface {
 type IntakeStore interface {
 	// Accept checks for a prior key, then verifies and persists a fresh sheet atomically.
 	// A replay bypasses mutable eligibility checks and returns the originally accepted sheet.
+	// The eligibility callback runs under the transaction lock and must only read local rules.
 	Accept(context.Context, AnswerSheet, string, [32]byte, func(context.Context) error) (IntakeResult, error)
 }
 
@@ -84,7 +85,7 @@ func (service Intake) Submit(ctx context.Context, input IntakeInput, actorID, ke
 
 	input.Answers = slices.Clone(input.Answers)
 	slices.SortFunc(input.Answers, func(a, b Answer) int { return strings.Compare(a.TaskCode, b.TaskCode) })
-	data, err := json.Marshal(input)
+	data, err := marshalIntakeFingerprint(input)
 	if err != nil {
 		return IntakeResult{}, fmt.Errorf("canonicalize answer sheet: %w", err)
 	}
@@ -141,4 +142,23 @@ func intakeErrors(input IntakeInput, actorID, key string) []FieldError {
 // ValidID defines the accepted form of an opaque identifier in answers.
 func ValidID(value string) bool {
 	return value != "" && utf8.ValidString(value) && len(value) <= 256 && strings.TrimSpace(value) == value && !strings.ContainsRune(value, 0)
+}
+
+// These field names and their order match already persisted v1 fingerprints.
+func marshalIntakeFingerprint(input IntakeInput) ([]byte, error) {
+	type answerV1 struct {
+		TaskCode string `json:"taskCode"`
+		Value    string `json:"value"`
+	}
+	type payloadV1 struct {
+		TournamentID        string     `json:"tournamentId"`
+		GameID              string     `json:"gameId"`
+		TeamParticipationID string     `json:"teamParticipationId"`
+		Answers             []answerV1 `json:"answers"`
+	}
+	payload := payloadV1{input.TournamentID, input.GameID, input.TeamParticipationID, make([]answerV1, 0, len(input.Answers))}
+	for _, answer := range input.Answers {
+		payload.Answers = append(payload.Answers, answerV1{answer.TaskCode, answer.Value})
+	}
+	return json.Marshal(payload)
 }
