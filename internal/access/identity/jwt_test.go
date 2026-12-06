@@ -1,14 +1,17 @@
 package identity
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,5 +68,84 @@ func TestVerifyJWT(t *testing.T) {
 	}
 	if _, err := NewVerifier("production", issuer, audience, jwks.URL); err == nil {
 		t.Fatal("production accepted test identity settings")
+	}
+}
+
+type transportFunc func(*http.Request) (*http.Response, error)
+
+func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestJWKSRotationAndExpiry(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := jwk{ID: "first", Type: "RSA", Modulus: base64.RawURLEncoding.EncodeToString(key.N.Bytes()), Exponent: "AQAB"}
+	unavailable := false
+	v, err := NewVerifier("test", "https://test.micro.invalid", "access-test", "http://127.0.0.1/jwks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.client.Transport = transportFunc(func(*http.Request) (*http.Response, error) {
+		if unavailable {
+			return &http.Response{StatusCode: 503, Body: http.NoBody}, nil
+		}
+		data, err := json.Marshal(map[string][]jwk{"keys": {current}})
+		if err != nil {
+			return nil, err
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(data)))}, nil
+	})
+	for _, kid := range []string{"first", "rotated"} {
+		current.ID = kid
+		if _, err := v.key(t.Context(), kid); err != nil {
+			t.Fatalf("%s: %v", kid, err)
+		}
+	}
+	unavailable = true
+	if _, err := v.key(t.Context(), "unknown"); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("unavailable JWKS: %v", err)
+	}
+	if _, err := v.key(t.Context(), "rotated"); err != nil {
+		t.Fatalf("live cache: %v", err)
+	}
+	v.expiresAt = time.Now().Add(-time.Second)
+	if _, err := v.key(t.Context(), "rotated"); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("expired cache: %v", err)
+	}
+}
+
+func TestJWKSRefreshDoesNotBlockCacheOrCancellation(t *testing.T) {
+	v, err := NewVerifier("test", "https://test.micro.invalid", "access-test", "http://127.0.0.1/jwks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cached := &rsa.PublicKey{}
+	v.keys = map[string]*rsa.PublicKey{"cached": cached}
+	v.expiresAt = time.Now().Add(time.Hour)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan error, 1)
+	v.client.Transport = transportFunc(func(r *http.Request) (*http.Response, error) {
+		close(started)
+		select {
+		case <-release:
+			return &http.Response{StatusCode: 503, Body: http.NoBody}, nil
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	go func() { _, err := v.key(ctx, "miss"); done <- err }()
+	<-started
+	defer func() { close(release); <-done }()
+	if got, err := v.key(ctx, "cached"); got != cached || err != nil {
+		t.Fatalf("cached key = %v, %v", got, err)
+	}
+	cancelled, stop := context.WithCancel(ctx)
+	stop()
+	if _, err := v.key(cancelled, "other"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("wait cancellation: %v", err)
 	}
 }

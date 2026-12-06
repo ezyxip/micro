@@ -21,20 +21,25 @@ func (api *API) RegisterPublic(mux *http.ServeMux) {
 }
 
 func (api *API) assignRole(w http.ResponseWriter, r *http.Request) {
+    userID := r.PathValue("user")
+    role := access.Role(r.PathValue("role"))
 	api.change(w, r, func(v *access.Tournament, actor access.Actor) error {
-		return v.AssignRole(actor, r.PathValue("user"), access.Role(r.PathValue("role")))
+		return v.AssignRole(actor, userID, role)
 	})
 }
 
 func (api *API) revokeRole(w http.ResponseWriter, r *http.Request) {
+    userID := r.PathValue("user")
+    role := access.Role(r.PathValue("role"))
 	api.change(w, r, func(v *access.Tournament, actor access.Actor) error {
-		return v.RevokeRole(actor, r.PathValue("user"), access.Role(r.PathValue("role")))
+		return v.RevokeRole(actor, userID, role)
 	})
 }
 
 func (api *API) removeMember(w http.ResponseWriter, r *http.Request) {
+    userID := r.PathValue("user")
 	api.change(w, r, func(v *access.Tournament, actor access.Actor) error {
-		return v.RemoveMember(actor, r.PathValue("user"))
+		return v.RemoveMember(actor, userID)
 	})
 }
 
@@ -49,14 +54,17 @@ func (api *API) confirmLeader(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
+	teamID, userID := r.PathValue("team"), body.UserID
 	api.update(w, r, func(v *access.Tournament) error {
-		return v.ConfirmLeader(actor, r.PathValue("team"), body.UserID)
+		return v.ConfirmLeader(actor, teamID, userID)
 	})
 }
 
 func (api *API) revokeLeader(w http.ResponseWriter, r *http.Request) {
+    teamID := r.PathValue("team")
+    userID := r.PathValue("user")
 	api.change(w, r, func(v *access.Tournament, actor access.Actor) error {
-		return v.RevokeLeader(actor, r.PathValue("team"), r.PathValue("user"))
+		return v.RevokeLeader(actor, teamID, userID)
 	})
 }
 
@@ -65,8 +73,9 @@ func (api *API) bootstrapAdministrator(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusForbidden, "forbidden")
 		return
 	}
+	userID := r.PathValue("user")
 	api.update(w, r, func(v *access.Tournament) error {
-		return v.AssignRole(access.Actor{TrustedService: true}, r.PathValue("user"), access.TournamentAdmin)
+		return v.AssignRole(access.Actor{TrustedService: true}, userID, access.TournamentAdmin)
 	})
 }
 
