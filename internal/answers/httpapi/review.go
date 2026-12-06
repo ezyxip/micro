@@ -11,11 +11,9 @@ import (
 
 type Reviews interface {
 	Queue(context.Context, string, string, string) ([]answers.QueueItem, error)
-	Sheet(context.Context, answers.GameScope, string) (answers.AnswerSheet, error)
 	History(context.Context, answers.GameScope, string, int64) ([]answers.CheckVersion, error)
 	Record(context.Context, answers.CheckCommand) (answers.CheckVersion, error)
 	Correct(context.Context, answers.CheckCommand) (answers.CheckVersion, error)
-	CheckReference(context.Context, string, string, string) (answers.CheckRef, error)
 }
 
 const gamePath = "/v1/tournaments/{tournament}/games/{game}"
@@ -62,7 +60,7 @@ func (api API) sheet(w http.ResponseWriter, r *http.Request) {
 	if _, ok := api.reviewActor(ctx, w, r, "answer_sheet:read", scope); !ok {
 		return
 	}
-	sheet, err := api.Reviews.Sheet(ctx, scope, r.PathValue("sheet"))
+	sheet, err := api.Sheets.Sheet(ctx, scope, r.PathValue("sheet"))
 	if err != nil {
 		fail(w, err)
 		return
