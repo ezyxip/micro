@@ -145,19 +145,19 @@ func ValidID(value string) bool {
 
 // These field names and their order match already persisted v1 fingerprints.
 func marshalIntakeFingerprint(input IntakeInput) ([]byte, error) {
-    type answerV1 struct {
-        TaskCode string `json:"taskCode"`
-        Value string `json:"value"`
-    }
-    type payloadV1 struct {
-        TournamentID string `json:"tournamentId"`
-        GameID string `json:"gameId"`
-        TeamParticipationID string `json:"teamParticipationId"`
-        Answers []answerV1 `json:"answers"`
-    }
-    payload := payloadV1{input.TournamentID,input.GameID,input.TeamParticipationID,make([]answerV1,0,len(input.Answers))}
-    for _, answer := range input.Answers {
-        payload.Answers = append(payload.Answers,answerV1{answer.TaskCode,answer.Value})
-    }
-    return json.Marshal(payload)
+	type answerV1 struct {
+		TaskCode string `json:"taskCode"`
+		Value    string `json:"value"`
+	}
+	type payloadV1 struct {
+		TournamentID        string     `json:"tournamentId"`
+		GameID              string     `json:"gameId"`
+		TeamParticipationID string     `json:"teamParticipationId"`
+		Answers             []answerV1 `json:"answers"`
+	}
+	payload := payloadV1{input.TournamentID, input.GameID, input.TeamParticipationID, make([]answerV1, 0, len(input.Answers))}
+	for _, answer := range input.Answers {
+		payload.Answers = append(payload.Answers, answerV1{answer.TaskCode, answer.Value})
+	}
+	return json.Marshal(payload)
 }
