@@ -35,6 +35,13 @@ type Verifier struct {
 	expiresAt time.Time
 	retryAt   time.Time
 	failed    bool
+	loading   *keyRefresh
+}
+
+type keyRefresh struct {
+    done chan struct{}
+    keys map[string]*rsa.PublicKey
+    err error
 }
 
 func NewVerifier(environment, issuer, audience, jwksURL string) (*Verifier, error) {
@@ -96,28 +103,60 @@ func (v *Verifier) Subject(ctx context.Context, bearer string) (string, error) {
 }
 
 func (v *Verifier) key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	now := time.Now()
-	if key := v.keys[kid]; key != nil && now.Before(v.expiresAt) {
-		return key, nil
-	}
-	if !now.Before(v.retryAt) {
-		v.retryAt = now.Add(2 * time.Second)
-		keys, err := v.fetch(ctx)
-		v.failed = err != nil
-		if err == nil {
-			v.keys = keys
-			v.expiresAt = time.Now().Add(5 * time.Minute)
-		}
-	}
-	if v.failed {
-		return nil, ErrUnavailable
-	}
-	if key := v.keys[kid]; key != nil && time.Now().Before(v.expiresAt) {
-		return key, nil
-	}
-	return nil, ErrInvalid
+    v.mu.Lock()
+    now := time.Now()
+    if key := v.keys[kid]; key != nil && now.Before(v.expiresAt) {
+        v.mu.Unlock()
+        return key, nil
+    }
+    if refresh := v.loading; refresh != nil {
+        v.mu.Unlock()
+        select {
+        case <-ctx.Done():
+            return nil, errors.Join(ErrUnavailable, ctx.Err())
+        case <-refresh.done:
+            return refresh.key(kid)
+        }
+    }
+    if now.Before(v.retryAt) {
+        failed := v.failed || !now.Before(v.expiresAt)
+        v.mu.Unlock()
+        if failed {
+            return nil, ErrUnavailable
+        }
+        return nil, ErrInvalid
+    }
+    refresh := &keyRefresh{done: make(chan struct{})}
+    v.loading = refresh
+    v.mu.Unlock()
+
+    refresh.keys, refresh.err = v.fetch(ctx)
+
+    v.mu.Lock()
+    now = time.Now()
+    v.failed = refresh.err != nil
+    if !v.failed {
+        v.keys, v.expiresAt = refresh.keys, now.Add(5*time.Minute)
+    }
+    // A positive refresh leaves room for an immediately rotated key.
+    // Throttle misses and upstream failures to bound load from unknown IDs.
+    if ctx.Err() == nil && (v.failed || refresh.keys[kid] == nil) {
+        v.retryAt = now.Add(2*time.Second)
+    }
+    v.loading = nil
+    close(refresh.done)
+    v.mu.Unlock()
+    return refresh.key(kid)
+}
+
+func (r *keyRefresh) key(kid string) (*rsa.PublicKey, error) {
+    if r.err != nil {
+        return nil, errors.Join(ErrUnavailable, r.err)
+    }
+    if key := r.keys[kid]; key != nil {
+        return key, nil
+    }
+    return nil, ErrInvalid
 }
 
 type jwk struct {

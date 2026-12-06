@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"time"
 
@@ -15,7 +14,7 @@ func (p *Postgres) ApplyAppeal(ctx context.Context, id string, cmd AppealCorrect
 	if err := cmd.normalize(id); err != nil {
 		return "", err
 	}
-	data, err := json.Marshal(cmd)
+	data, err := correctionFingerprint(cmd)
 	if err != nil {
 		return "", err
 	}

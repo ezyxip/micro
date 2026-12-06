@@ -46,7 +46,7 @@ func TestWorkerDelivery(t *testing.T) {
 		}
 		cmd := DecisionInput{Status: status, ActorID: "judge", Now: time.Now(), Reason: "reason"}
 		if status == Upheld {
-			cmd.Changes = []Change{{TaskCode: "q", Verdict: json.RawMessage(`"correct"`)}}
+			cmd.Changes = []Change{{TaskCode: "q", Verdict: Patch[string]{Set: true, Value: "correct"}}}
 		}
 		if _, err := repository.Decide(t.Context(), id, a.ID, cmd); err != nil {
 			t.Fatal(err)
@@ -101,7 +101,7 @@ func TestWorkerDelivery(t *testing.T) {
 		t.Fatalf("rejection queued delivery count=%d err=%v", count, err)
 	}
 
-	submit("cancelled", Upheld)
+	cancelled := submit("cancelled", Upheld)
 	started := make(chan struct{})
 	blocked := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		if _, err := io.Copy(io.Discard, r.Body); err != nil {
@@ -132,5 +132,30 @@ func TestWorkerDelivery(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("worker did not stop on cancellation")
+	}
+
+	var previous string
+	if err := pool.QueryRow(t.Context(), "SELECT lease_owner FROM app.correction_outbox WHERE appeal_id=$1", cancelled.ID).Scan(&previous); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), "UPDATE app.correction_outbox SET leased_until=clock_timestamp() WHERE appeal_id=$1", cancelled.ID); err != nil {
+		t.Fatal(err)
+	}
+	next, err := repository.claimDelivery(t.Context())
+	if err != nil || next.id != cancelled.ID || next.owner == previous {
+		t.Fatalf("reclaimed %+v %v", next, err)
+	}
+	if err := repository.finishDelivery(t.Context(), delivery{id: next.id, owner: previous}, deliveryResult{delivered: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.finishDelivery(t.Context(), next, deliveryResult{code: "http_409:check_conflict"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.RetryCorrection(t.Context(), next.id, "operator", "verified conflict"); err != nil {
+		t.Fatal(err)
+	}
+	var prior string
+	if err := pool.QueryRow(t.Context(), "SELECT prior_error FROM app.correction_retry_audit WHERE appeal_id=$1", next.id).Scan(&prior); err != nil || prior != "http_409:check_conflict" {
+		t.Fatalf("retry audit %q %v", prior, err)
 	}
 }

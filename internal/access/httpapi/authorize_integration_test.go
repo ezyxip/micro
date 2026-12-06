@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -30,7 +31,7 @@ func database(t *testing.T) (*access.Postgres, string) {
 		t.Fatal("invalid test database configuration")
 	}
 	t.Cleanup(pool.Close)
-	id := "http-" + t.Name()
+	id := "http-" + t.Name() + "-" + rand.Text()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -61,12 +62,15 @@ func request(handler http.Handler, method, path, body, bearer, service string) *
 
 func TestAuthorizeReadsCurrentPermissions(t *testing.T) {
 	repository, tournamentID := database(t)
-	system := access.Actor{TrustedService: true}
+	admin := access.Actor{UserID: "admin"}
 	if err := repository.Update(t.Context(), tournamentID, func(v *access.Tournament) error {
-		if err := v.AssignRole(system, "operator", access.IntakeOperator); err != nil {
+		if err := v.AssignRole(access.Actor{TrustedService: true}, "admin", access.TournamentAdmin); err != nil {
 			return err
 		}
-		return v.ConfirmLeader(system, "team", "leader")
+		if err := v.AssignRole(admin, "operator", access.IntakeOperator); err != nil {
+			return err
+		}
+		return v.ConfirmLeader(admin, "team", "leader")
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +104,7 @@ func TestAuthorizeReadsCurrentPermissions(t *testing.T) {
 	check("leader", "scan:read", tournamentID, "team", "answers", http.StatusOK, true)
 	check("leader", "scan:read", tournamentID, "other", "answers", http.StatusOK, false)
 	if err := repository.Update(t.Context(), tournamentID, func(v *access.Tournament) error {
-		return v.RevokeRole(system, "operator", access.IntakeOperator)
+		return v.RevokeRole(admin, "operator", access.IntakeOperator)
 	}); err != nil {
 		t.Fatal(err)
 	}
