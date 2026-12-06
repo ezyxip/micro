@@ -1,9 +1,13 @@
 package servicehttp
 
 import (
+	"bytes"
+	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -41,4 +45,32 @@ func InternalEndpoint(endpoint string) (string, error) {
 		return "", errors.New("invalid internal HTTPS endpoint")
 	}
 	return strings.TrimRight(endpoint, "/"), nil
+}
+
+// ExchangeJSON sends one versioned request and only decodes a successful response.
+func ExchangeJSON(ctx context.Context, client *http.Client, method, url string, body, result any) (int, error) {
+	var payload io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return 0, err
+		}
+		payload = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, url, payload)
+	if err != nil {
+		return 0, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return resp.StatusCode, nil
+	}
+	return resp.StatusCode, ReadJSON(resp.Body, result, 256<<10)
 }

@@ -2,21 +2,21 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/ezyxip/micro/internal/accessclient"
 	"github.com/ezyxip/micro/internal/answers"
 	"github.com/ezyxip/micro/internal/answers/httpapi"
 	"github.com/ezyxip/micro/internal/answers/s3scans"
+	"github.com/ezyxip/micro/internal/identity"
+	"github.com/ezyxip/micro/internal/servicehttp"
 )
 
 type intakeWindow struct {
@@ -71,45 +71,55 @@ func loadRules(path string) (intakeRules, error) {
 	return rules, nil
 }
 
-type developmentGate struct {
-	tokenDigest [32]byte
-	actor       string
-	tournament  string
-	actions     []string
+type accessGate struct {
+	authorization *accessclient.Client
+	identity      *identity.Verifier
+	transport     *http.Client
 }
 
-func (gate developmentGate) Authorize(_ context.Context, header, action string, scope answers.GameScope) (string, error) {
-	scheme, token, ok := strings.Cut(header, " ")
-	digest := sha256.Sum256([]byte(token))
-	if !ok || !strings.EqualFold(scheme, "Bearer") || subtle.ConstantTimeCompare(digest[:], gate.tokenDigest[:]) != 1 {
-		return "", httpapi.ErrUnauthenticated
-	}
-	if scope.TournamentID != gate.tournament || !slices.Contains(gate.actions, action) {
-		return "", httpapi.ErrForbidden
-	}
-	return gate.actor, nil
-}
-
-func loadGate() (httpapi.Gate, error) {
-	token := os.Getenv("ANSWERS_DEV_TOKEN")
-	if token == "" {
+func loadAccessGate() (*accessGate, error) {
+	endpoint, issuer, audience, jwks := os.Getenv("ACCESS_INTERNAL_URL"), os.Getenv("AUTH_ISSUER"), os.Getenv("AUTH_AUDIENCE"), os.Getenv("AUTH_JWKS_URL")
+	if endpoint == "" && issuer == "" && audience == "" && jwks == "" {
 		return nil, nil
 	}
-	switch os.Getenv("APP_ENV") {
-	case "development", "test":
+	verifier, err := identity.NewVerifier(os.Getenv("APP_ENV"), issuer, audience, jwks)
+	if err != nil {
+		return nil, err
+	}
+	client, err := servicehttp.TLSClient(os.Getenv("ANSWERS_TLS_CERT_FILE"), os.Getenv("ANSWERS_TLS_KEY_FILE"), os.Getenv("SERVICE_CA_FILE"))
+	if err != nil {
+		return nil, err
+	}
+	gate, err := accessclient.New(client, endpoint)
+	if err != nil {
+		client.CloseIdleConnections()
+		return nil, err
+	}
+	return &accessGate{authorization: gate, identity: verifier, transport: client}, nil
+}
+
+func (g *accessGate) Close() { g.transport.CloseIdleConnections() }
+
+func (g accessGate) Authorize(ctx context.Context, bearer, action string, scope answers.GameScope) (string, error) {
+	actor, err := g.identity.Subject(ctx, bearer)
+	if err == nil {
+		err = g.authorization.Authorize(ctx, actor, action, scope.TournamentID, scope.TeamParticipationID)
+	}
+	switch {
+	case errors.Is(err, identity.ErrInvalid):
+		return "", httpapi.ErrUnauthenticated
+	case errors.Is(err, accessclient.ErrDenied):
+		return "", httpapi.ErrForbidden
 	default:
-		return nil, errors.New("answers development credentials are restricted to development and test")
+		if err != nil {
+			return "", err
+		}
+		return actor, nil
 	}
-	actor, tournament := os.Getenv("ANSWERS_DEV_ACTOR"), os.Getenv("ANSWERS_DEV_TOURNAMENT")
-	actions := strings.Fields(os.Getenv("ANSWERS_DEV_ACTIONS"))
-	if len(token) < 32 || !answers.ValidID(actor) || !answers.ValidID(tournament) || len(actions) == 0 {
-		return nil, errors.New("invalid answers development credentials")
-	}
-	return developmentGate{sha256.Sum256([]byte(token)), actor, tournament, actions}, nil
 }
 
 func setupAnswers(ctx context.Context, mux *http.ServeMux) (*http.Server, func(), error) {
-	gate, err := loadGate()
+	client, err := loadAccessGate()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -119,7 +129,7 @@ func setupAnswers(ctx context.Context, mux *http.ServeMux) (*http.Server, func()
 	}
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
-		if gate != nil || len(rules) != 0 || os.Getenv("ANSWERS_INTERNAL_ADDR") != "" {
+		if client != nil || len(rules) != 0 || os.Getenv("ANSWERS_INTERNAL_ADDR") != "" {
 			return nil, nil, errors.New("DATABASE_URL required for answers intake")
 		}
 		return nil, func() {}, nil
@@ -129,20 +139,25 @@ func setupAnswers(ctx context.Context, mux *http.ServeMux) (*http.Server, func()
 		return nil, nil, errors.New("invalid answers database configuration")
 	}
 	store := answers.NewPostgres(pool)
-	api := httpapi.API{Intake: answers.Intake{Store: store, Rules: rules}, Reviews: store, Sheets: store, Versions: store, Corrections: store, Gate: gate, Now: time.Now}
+	api := httpapi.API{Intake: answers.Intake{Store: store, Rules: rules}, Reviews: store, Sheets: store, Versions: store, Corrections: store, Now: time.Now}
+	closeDB := pool.Close
+	if client != nil {
+		api.Gate = client
+		closeDB = func() { client.Close(); pool.Close() }
+	}
 	if endpoint := os.Getenv("S3_ENDPOINT"); endpoint != "" {
 		storage, err := s3scans.New(endpoint, os.Getenv("S3_BUCKET"), os.Getenv("AWS_REGION"), os.Getenv("AWS_ACCESS_KEY_ID"), os.Getenv("AWS_SECRET_ACCESS_KEY"))
 		if err != nil {
-			pool.Close()
+			closeDB()
 			return nil, nil, err
 		}
 		api.Attachments, api.ScanObjects = store, storage
 	}
 	internal, err := internalServer(api)
 	if err != nil {
-		pool.Close()
+		closeDB()
 		return nil, nil, err
 	}
 	api.RegisterPublic(mux)
-	return internal, pool.Close, nil
+	return internal, closeDB, nil
 }

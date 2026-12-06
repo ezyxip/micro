@@ -11,6 +11,8 @@ import (
 	"math/big"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -49,18 +51,20 @@ func NewVerifier(environment, issuer, audience, jwksURL string) (*Verifier, erro
 		return nil, errors.New("invalid JWT issuer or audience")
 	}
 	jwks, err := url.Parse(jwksURL)
-	if err != nil || jwks.Host == "" || jwks.User != nil || jwks.Fragment != "" {
+	if err != nil || jwks.User != nil || jwks.Fragment != "" {
 		return nil, errors.New("invalid JWKS URL")
 	}
 	switch environment {
 	case "development", "test":
 		expectedIssuer := "https://" + environment + ".micro.invalid"
 		localJWKS := jwks.Scheme == "http" && (jwks.Hostname() == "127.0.0.1" || jwks.Hostname() == "::1")
-		if issuer != expectedIssuer || audience != "access-"+environment || (jwks.Scheme != "https" && !localJWKS) {
+		fixture := jwks.Scheme == "file" && jwks.Host == "" && filepath.IsAbs(jwks.Path) && jwks.RawQuery == ""
+		if issuer != expectedIssuer || audience != "access-"+environment ||
+			(jwks.Scheme != "https" && !localJWKS && !fixture) {
 			return nil, errors.New("test JWT settings require a dedicated issuer, audience and trusted JWKS endpoint")
 		}
 	case "stage", "production":
-		if jwks.Scheme != "https" || strings.HasSuffix(issuerURL.Hostname(), ".micro.invalid") ||
+		if jwks.Scheme != "https" || jwks.Host == "" || strings.HasSuffix(issuerURL.Hostname(), ".micro.invalid") ||
 			audience == "access-test" || audience == "access-development" {
 			return nil, errors.New("external HTTPS issuer and JWKS required")
 		}
@@ -166,6 +170,27 @@ type jwk struct {
 }
 
 func (v *Verifier) fetch(ctx context.Context) (map[string]*rsa.PublicKey, error) {
+	body, err := v.openKeys(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = body.Close() }()
+	const maxJWKS = 1 << 20
+	data, err := io.ReadAll(io.LimitReader(body, maxJWKS+1))
+	if err != nil || len(data) > maxJWKS {
+		return nil, ErrUnavailable
+	}
+	return parseKeys(data)
+}
+
+func (v *Verifier) openKeys(ctx context.Context) (io.ReadCloser, error) {
+	if strings.HasPrefix(v.jwksURL, "file:") {
+		u, err := url.Parse(v.jwksURL)
+		if err != nil {
+			return nil, err
+		}
+		return os.Open(u.Path)
+	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, v.jwksURL, nil)
 	if err != nil {
 		return nil, err
@@ -174,15 +199,14 @@ func (v *Verifier) fetch(ctx context.Context) (map[string]*rsa.PublicKey, error)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
+		_ = response.Body.Close()
 		return nil, ErrUnavailable
 	}
-	const maxJWKS = 1 << 20
-	data, err := io.ReadAll(io.LimitReader(response.Body, maxJWKS+1))
-	if err != nil || len(data) > maxJWKS {
-		return nil, ErrUnavailable
-	}
+	return response.Body, nil
+}
+
+func parseKeys(data []byte) (map[string]*rsa.PublicKey, error) {
 	var set struct{ Keys []jwk }
 	if err := json.Unmarshal(data, &set); err != nil {
 		return nil, err

@@ -2,20 +2,20 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/ezyxip/micro/internal/accessclient"
 	"github.com/ezyxip/micro/internal/appeals"
+	"github.com/ezyxip/micro/internal/appeals/answersclient"
 	"github.com/ezyxip/micro/internal/appeals/httpapi"
+	"github.com/ezyxip/micro/internal/identity"
+	"github.com/ezyxip/micro/internal/servicehttp"
 )
 
 type windows map[[2]string][2]time.Time
@@ -25,44 +25,61 @@ func (w windows) Open(_ context.Context, tournament, game string, now time.Time)
 	return !now.Before(bounds[0]) && now.Before(bounds[1]), nil
 }
 
-type versions map[[3]string]string
+type accessGate struct {
+	authorization *accessclient.Client
+	identity      *identity.Verifier
+	transport     *http.Client
+}
 
-func (v versions) GameForVersion(_ context.Context, scope appeals.Scope, id string) (string, error) {
-	game, ok := v[[3]string{scope.TournamentID, scope.TeamParticipationID, id}]
-	if !ok {
-		return "", appeals.ErrNotFound
+func loadAccessGate() (*accessGate, error) {
+	endpoint, issuer, audience, jwks := os.Getenv("ACCESS_INTERNAL_URL"), os.Getenv("AUTH_ISSUER"), os.Getenv("AUTH_AUDIENCE"), os.Getenv("AUTH_JWKS_URL")
+	if endpoint == "" && issuer == "" && audience == "" && jwks == "" {
+		return nil, nil
 	}
-	return game, nil
+	verifier, err := identity.NewVerifier(os.Getenv("APP_ENV"), issuer, audience, jwks)
+	if err != nil {
+		return nil, err
+	}
+	client, err := servicehttp.TLSClient(os.Getenv("APPEALS_TLS_CERT_FILE"), os.Getenv("APPEALS_TLS_KEY_FILE"), os.Getenv("SERVICE_CA_FILE"))
+	if err != nil {
+		return nil, err
+	}
+	gate, err := accessclient.New(client, endpoint)
+	if err != nil {
+		client.CloseIdleConnections()
+		return nil, err
+	}
+	return &accessGate{authorization: gate, identity: verifier, transport: client}, nil
 }
 
-type devGate struct {
-	digest                  [32]byte
-	tournament, team, actor string
-	actions                 []string
-}
+func (g *accessGate) Close() { g.transport.CloseIdleConnections() }
 
-func (g devGate) Authorize(_ context.Context, header, action string, scope appeals.Scope) (string, error) {
-	scheme, token, ok := strings.Cut(header, " ")
-	digest := sha256.Sum256([]byte(token))
-	if !ok || !strings.EqualFold(scheme, "Bearer") || subtle.ConstantTimeCompare(digest[:], g.digest[:]) != 1 {
+func (g accessGate) Authorize(ctx context.Context, bearer, action string, scope appeals.Scope) (string, error) {
+	actor, err := g.identity.Subject(ctx, bearer)
+	if err == nil {
+		err = g.authorization.Authorize(ctx, actor, action, scope.TournamentID, scope.TeamParticipationID)
+	}
+	switch {
+	case errors.Is(err, identity.ErrInvalid):
 		return "", httpapi.ErrUnauthenticated
-	}
-	if scope.TournamentID != g.tournament || !slices.Contains(g.actions, action) ||
-		(action == "appeal:create" && scope.TeamParticipationID != g.team) ||
-		(action == "appeal:read" && g.team != "" && scope.TeamParticipationID != g.team) {
+	case errors.Is(err, accessclient.ErrDenied):
 		return "", httpapi.ErrForbidden
+	default:
+		if err != nil {
+			return "", err
+		}
+		return actor, nil
 	}
-	return g.actor, nil
 }
 
-func loadConfig(path string) (windows, versions, error) {
-	w, v := make(windows), make(versions)
+func loadConfig(path string) (windows, error) {
+	w := make(windows)
 	if path == "" {
-		return w, v, nil
+		return w, nil
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, nil, errors.New("cannot read appeals rules")
+		return nil, errors.New("cannot read appeals rules")
 	}
 	var config struct {
 		Windows []struct {
@@ -71,68 +88,33 @@ func loadConfig(path string) (windows, versions, error) {
 			OpensAt      time.Time `json:"opensAt"`
 			ClosesAt     time.Time `json:"closesAt"`
 		} `json:"windows"`
-		Versions []struct {
-			appeals.Scope
-			ID     string `json:"checkVersionId"`
-			GameID string `json:"gameId"`
-		} `json:"versions"`
 	}
 	if err := json.Unmarshal(data, &config); err != nil {
-		return nil, nil, errors.New("invalid appeals rules JSON")
+		return nil, errors.New("invalid appeals rules JSON")
 	}
 	for _, item := range config.Windows {
 		key := [2]string{item.TournamentID, item.GameID}
 		_, duplicate := w[key]
 		if duplicate || !appeals.ValidID(item.TournamentID) || !appeals.ValidID(item.GameID) || item.OpensAt.IsZero() || !item.OpensAt.Before(item.ClosesAt) {
-			return nil, nil, errors.New("invalid appeals window")
+			return nil, errors.New("invalid appeals window")
 		}
 		w[key] = [2]time.Time{item.OpensAt, item.ClosesAt}
 	}
-	for _, item := range config.Versions {
-		key := [3]string{item.TournamentID, item.TeamParticipationID, item.ID}
-		_, duplicate := v[key]
-		if duplicate || !appeals.ValidID(item.TournamentID) || !appeals.ValidID(item.TeamParticipationID) || !appeals.ValidID(item.ID) || !appeals.ValidID(item.GameID) {
-			return nil, nil, errors.New("invalid check-version fixture")
-		}
-		v[key] = item.GameID
-	}
-	return w, v, nil
-}
-
-func loadGate() (httpapi.Gate, error) {
-	token := os.Getenv("APPEALS_DEV_TOKEN")
-	if token == "" {
-		return nil, nil
-	}
-	env := os.Getenv("APP_ENV")
-	if env != "development" && env != "test" {
-		return nil, errors.New("appeals fixtures require development or test")
-	}
-	actor, tournament, team := os.Getenv("APPEALS_DEV_ACTOR"), os.Getenv("APPEALS_DEV_TOURNAMENT"), os.Getenv("APPEALS_DEV_TEAM")
-	actions := strings.Fields(os.Getenv("APPEALS_DEV_ACTIONS"))
-	if len(token) < 32 || !appeals.ValidID(actor) || !appeals.ValidID(tournament) || len(actions) == 0 ||
-		(slices.Contains(actions, "appeal:create") && !appeals.ValidID(team)) {
-		return nil, errors.New("invalid appeals dev credentials")
-	}
-	return devGate{sha256.Sum256([]byte(token)), tournament, team, actor, actions}, nil
+	return w, nil
 }
 
 func setupAppeals(ctx context.Context, mux *http.ServeMux) (func(), error) {
-	gate, err := loadGate()
+	w, err := loadConfig(os.Getenv("APPEALS_RULES_FILE"))
 	if err != nil {
 		return nil, err
 	}
-	w, v, err := loadConfig(os.Getenv("APPEALS_RULES_FILE"))
+	access, err := loadAccessGate()
 	if err != nil {
 		return nil, err
-	}
-	env := os.Getenv("APP_ENV")
-	if len(v) > 0 && env != "development" && env != "test" {
-		return nil, errors.New("check-version fixtures require development or test")
 	}
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
-		if gate != nil || len(w) > 0 || len(v) > 0 {
+		if access != nil || len(w) > 0 {
 			return nil, errors.New("DATABASE_URL required")
 		}
 		return func() {}, nil
@@ -142,7 +124,25 @@ func setupAppeals(ctx context.Context, mux *http.ServeMux) (func(), error) {
 		return nil, errors.New("invalid appeals database settings")
 	}
 	store := appeals.NewPostgres(pool)
-	api := httpapi.API{Intake: appeals.Intake{Store: store, Versions: v, Window: w}, Decisions: store, Views: store, Gate: gate, Now: time.Now}
+	api := httpapi.API{Intake: appeals.Intake{Store: store, Window: w}, Decisions: store, Views: store, Now: time.Now}
+	closeResources := pool.Close
+	if access != nil {
+		client, err := servicehttp.TLSClient(os.Getenv("APPEALS_TLS_CERT_FILE"), os.Getenv("APPEALS_TLS_KEY_FILE"), os.Getenv("SERVICE_CA_FILE"))
+		if err == nil {
+			var references *answersclient.Client
+			references, err = answersclient.New(client, os.Getenv("ANSWERS_INTERNAL_URL"))
+			if err == nil {
+				api.Intake.Versions, api.ChangeTasks, api.Targets = references, references, store
+			}
+		}
+		if err != nil {
+			access.Close()
+			pool.Close()
+			return nil, err
+		}
+		api.Gate = access
+		closeResources = func() { client.CloseIdleConnections(); access.Close(); pool.Close() }
+	}
 	api.Register(mux)
-	return pool.Close, nil
+	return closeResources, nil
 }
