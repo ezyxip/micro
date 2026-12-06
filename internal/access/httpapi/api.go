@@ -5,13 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/ezyxip/micro/internal/access"
 	"github.com/ezyxip/micro/internal/access/identity"
+	"github.com/ezyxip/micro/internal/servicehttp"
 )
 
 type Repository interface {
@@ -124,13 +124,9 @@ func (api *API) Authenticate(w http.ResponseWriter, r *http.Request) (access.Act
 }
 
 func decode(w http.ResponseWriter, r *http.Request, target any) bool {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10))
-	err := decoder.Decode(target)
+	err := servicehttp.DecodeJSON(w, r, target, 256<<10)
 	if err == nil {
-		err = decoder.Decode(new(any))
-		if err == io.EOF {
-			return true
-		}
+		return true
 	}
 	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 		problem(w, http.StatusRequestEntityTooLarge, "body_too_large")
