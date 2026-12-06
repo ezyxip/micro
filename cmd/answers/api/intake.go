@@ -107,27 +107,33 @@ func loadGate() (httpapi.Gate, error) {
 	return developmentGate{sha256.Sum256([]byte(token)), actor, tournament, actions}, nil
 }
 
-func registerAnswers(ctx context.Context, mux *http.ServeMux) (func(), error) {
+func setupAnswers(ctx context.Context, mux *http.ServeMux) (*http.Server, func(), error) {
 	gate, err := loadGate()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	rules, err := loadRules(os.Getenv("ANSWERS_RULES_FILE"))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
-		if gate != nil || len(rules) != 0 {
-			return nil, errors.New("DATABASE_URL required for answers intake")
+		if gate != nil || len(rules) != 0 || os.Getenv("ANSWERS_INTERNAL_ADDR") != "" {
+			return nil, nil, errors.New("DATABASE_URL required for answers intake")
 		}
-		return func() {}, nil
+		return nil, func() {}, nil
 	}
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
-		return nil, errors.New("invalid answers database configuration")
+		return nil, nil, errors.New("invalid answers database configuration")
 	}
-	api := httpapi.API{Intake: answers.Intake{Store: answers.NewPostgres(pool), Rules: rules}, Gate: gate, Now: time.Now}
+	store := answers.NewPostgres(pool)
+	api := httpapi.API{Intake: answers.Intake{Store: store, Rules: rules}, Reviews: store, Sheets: store, Versions: store, Gate: gate, Now: time.Now}
+	internal, err := internalServer(api)
+	if err != nil {
+		pool.Close()
+		return nil, nil, err
+	}
 	api.RegisterPublic(mux)
-	return pool.Close, nil
+	return internal, pool.Close, nil
 }
