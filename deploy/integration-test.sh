@@ -6,6 +6,7 @@ cd "$root"
 project="micro-test-$(date +%s)-$$"
 TEST_RUNTIME_DIR=$(mktemp -d "${MICRO_TEST_TMPDIR:-/tmp}/micro-runtime.XXXXXXXX")
 export TEST_RUNTIME_DIR
+export TEST_COMPOSE_PROJECT="$project"
 export TEST_IMAGE_PREFIX="${TEST_IMAGE_PREFIX:-$project}"
 compose() { docker compose -p "$project" -f deploy/compose.test.yaml "$@"; }
 compose_address() {
