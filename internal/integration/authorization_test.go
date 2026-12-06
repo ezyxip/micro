@@ -45,6 +45,8 @@ func TestAuthorizationContainers(t *testing.T) {
 	t.Run("access unavailable", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
+		check := *s
+		check.t = t
 		t.Cleanup(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
@@ -55,9 +57,9 @@ func TestAuthorizationContainers(t *testing.T) {
 		if output, err := s.compose(ctx, "stop", "access"); err != nil {
 			t.Fatalf("stop access: %v: %s", err, output)
 		}
-		s.json(http.MethodPost, intake, s.operator, "unavailable", strings.Replace(sheet, `"q"`, `"unused"`, 1), 503)
-		s.json(http.MethodPost, submit, s.leader, "unavailable", appeal, 503)
-		s.json(http.MethodGet, sheetURL+"/checks", s.operator, "", "", 503)
+		check.json(http.MethodPost, intake, s.operator, "unavailable", strings.Replace(sheet, `"q"`, `"unused"`, 1), 503)
+		check.json(http.MethodPost, submit, s.leader, "unavailable", appeal, 503)
+		check.json(http.MethodGet, sheetURL+"/checks", s.operator, "", "", 503)
 	})
 	s.role(http.MethodDelete, "commission", "appeal_commission_member")
 	s.json(http.MethodPost, submit+"/"+opened.AppealID+"/reject", s.commission, "", `{"reason":"revoked"}`, 403)

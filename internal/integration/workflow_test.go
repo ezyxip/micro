@@ -5,8 +5,10 @@ package integration
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"mime/multipart"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,36 +27,29 @@ func TestContainerWorkflow(t *testing.T) {
 	s.checkScan(approvedSheet)
 	first := s.recordCheck(approvedSheet)
 	opened := s.submitAppeal("team", first, "first")
-	s.json(http.MethodPost, opened+"/uphold", s.commission, "", `{"changes":[{"taskCode":"q","verdict":"correct"}]}`, 200)
+	restoreConfirmation := s.loseConfirmation(opened.id)
+	const prefix = `{"changes":[{"taskCode":"q","verdict":"correct","comment":"`
+	const suffix = `"}]}`
+	command := prefix + strings.Repeat("x", (256<<10)-len(prefix)-len(suffix)) + suffix
+	s.json(http.MethodPost, opened.url+"/uphold", s.commission, "", command, 200)
+	s.waitForLostConfirmation(opened.id)
+	restoreConfirmation()
 	s.waitForExecution(opened, 1)
 	history := s.history(approvedSheet)
-	if len(history) != 2 || history[1].CheckVersionID != first || history[1].Findings[0].Verdict != "incorrect" ||
+	if len(history) != 2 || len(history[0].Findings) != 1 || len(history[1].Findings) != 1 || history[1].CheckVersionID != first || history[1].Findings[0].Verdict != "incorrect" ||
 		history[0].Revision != 2 || history[0].PreviousCheckVersionID != first ||
-		history[0].AppealID != opened[len(s.appeals+s.path()+"/appeals/"):] ||
+		history[0].AppealID != opened.id ||
 		history[0].Findings[0].Verdict != "correct" {
 		t.Fatalf("unexpected approved history %+v", history)
 	}
 
-	// The worker sees the same persisted delivery a second time.
-	appealID := history[0].AppealID
-	tag, err := s.db["appeals"].Exec(t.Context(), `UPDATE app.correction_outbox SET status='pending',available_at=clock_timestamp()
-		WHERE appeal_id=$1 AND status='delivered'`, appealID)
-	if err != nil || tag.RowsAffected() != 1 {
-		t.Fatalf("could not requeue delivered correction: %v", err)
-	}
-	s.waitForExecution(opened, 2)
-	replayed := s.history(approvedSheet)
-	if len(replayed) != 2 || replayed[0].CheckVersionID != history[0].CheckVersionID {
-		t.Fatalf("redelivery created a new check: %+v", replayed)
-	}
-
 	rejectedSheet, rejectedVersion := s.sheet("other", "second")
 	rejected := s.submitAppeal("other", rejectedVersion, "second")
-	s.json(http.MethodPost, rejected+"/reject", s.commission, "", `{"reason":"Original finding confirmed"}`, 200)
+	s.json(http.MethodPost, rejected.url+"/reject", s.commission, "", `{"reason":"Original finding confirmed"}`, 200)
 	card := parse[struct {
 		ExecutionStatus string
 		Decision        struct{ Reason string }
-	}](t, s.json(http.MethodGet, rejected, s.commission, "", "", 200))
+	}](t, s.json(http.MethodGet, rejected.url, s.commission, "", "", 200))
 	if card.ExecutionStatus != "rejected" || card.Decision.Reason != "Original finding confirmed" {
 		t.Fatalf("unexpected rejected card %+v", card)
 	}
@@ -69,7 +64,9 @@ func TestContainerWorkflow(t *testing.T) {
 	}
 }
 
-func (s *stack) submitAppeal(team, version, key string) string {
+type appealReference struct{ id, url string }
+
+func (s *stack) submitAppeal(team, version, key string) appealReference {
 	s.t.Helper()
 	base := s.appeals + s.path() + "/appeals"
 	body := `{"teamParticipationId":"` + team + `","contestedCheckVersionId":"` + version + `"}`
@@ -77,7 +74,7 @@ func (s *stack) submitAppeal(team, version, key string) string {
 	if value.AppealID == "" {
 		s.t.Fatal("missing appeal id")
 	}
-	return base + "/" + value.AppealID
+	return appealReference{id: value.AppealID, url: base + "/" + value.AppealID}
 }
 
 func (s *stack) checkScan(sheet string) {
@@ -101,7 +98,7 @@ func (s *stack) checkScan(sheet string) {
 		s.t.Fatal(err)
 	}
 	path := sheet + "/attachments"
-	uploaded := parse[struct{ ID string }](s.t, s.request(s.public, http.MethodPost, path, s.operator, "", form.FormDataContentType(), body.Bytes(), 201))
+	uploaded := parse[struct{ ID string }](s.t, s.request(s.public, requestSpec{method: http.MethodPost, url: path, token: s.operator, contentType: form.FormDataContentType(), body: body.Bytes()}, 201))
 	if uploaded.ID == "" {
 		s.t.Fatal("missing attachment id")
 	}
@@ -112,8 +109,13 @@ func (s *stack) checkScan(sheet string) {
 			s.t.Error(err)
 		}
 	})
+	s.json(http.MethodGet, path, s.operator, "", "", 403)
+	metadata := parse[struct{ Items []struct{ ID string } }](s.t, s.json(http.MethodGet, path, s.leader, "", "", 200))
+	if len(metadata.Items) != 1 || metadata.Items[0].ID != uploaded.ID {
+		s.t.Fatalf("unexpected attachment list %+v", metadata)
+	}
 	s.json(http.MethodGet, path+"/"+uploaded.ID, s.operator, "", "", 403)
-	got := s.request(s.public, http.MethodGet, path+"/"+uploaded.ID, s.leader, "", "", nil, 200)
+	got := s.request(s.public, requestSpec{method: http.MethodGet, url: path + "/" + uploaded.ID, token: s.leader}, 200)
 	if !bytes.Equal(got, data) {
 		s.t.Fatal("download changed file contents")
 	}
@@ -130,7 +132,7 @@ func (s *stack) history(sheet string) []revision {
 	return parse[struct{ Versions []revision }](s.t, s.json(http.MethodGet, sheet+"/checks", s.operator, "", "", 200)).Versions
 }
 
-func (s *stack) waitForExecution(appealURL string, attempts int) {
+func (s *stack) waitForExecution(appeal appealReference, attempts int) {
 	s.t.Helper()
 	ctx, cancel := context.WithTimeout(s.t.Context(), 15*time.Second)
 	defer cancel()
@@ -138,18 +140,18 @@ func (s *stack) waitForExecution(appealURL string, attempts int) {
 	defer tick.Stop()
 	for {
 		var delivery string
+		var lastError string
 		var n int
-		err := s.db["appeals"].QueryRow(ctx, `SELECT o.status,o.attempts FROM app.correction_outbox o
-			JOIN app.appeals a ON a.id=o.appeal_id WHERE a.tournament_id=$1 AND a.team_participation_id='team'`,
-			s.tournament).Scan(&delivery, &n)
+		err := s.db["appeals"].QueryRow(ctx, `SELECT status,attempts,coalesce(last_error,'') FROM app.correction_outbox WHERE appeal_id=$1`,
+			appeal.id).Scan(&delivery, &n, &lastError)
 		if err != nil {
 			s.t.Fatal(err)
 		}
 		if delivery == "failed" {
-			s.t.Fatal("worker marked correction as failed")
+			s.t.Fatalf("worker marked correction as failed: %s", lastError)
 		}
 		if delivery == "delivered" && n >= attempts {
-			view := parse[struct{ ExecutionStatus string }](s.t, s.json(http.MethodGet, appealURL, s.commission, "", "", 200))
+			view := parse[struct{ ExecutionStatus string }](s.t, s.json(http.MethodGet, appeal.url, s.commission, "", "", 200))
 			if view.ExecutionStatus != "correction_applied" {
 				s.t.Fatalf("unexpected execution status %q", view.ExecutionStatus)
 			}
@@ -158,6 +160,69 @@ func (s *stack) waitForExecution(appealURL string, attempts int) {
 		select {
 		case <-ctx.Done():
 			s.t.Fatal("correction did not complete in time")
+		case <-tick.C:
+		}
+	}
+}
+
+// Fail confirmation once the real worker has received a successful answer.
+// The worker loses its DB update while the check revision remains committed.
+func (s *stack) loseConfirmation(appealID string) func() {
+	s.t.Helper()
+	name := "no_ack_" + strings.ToLower(rand.Text())
+	db := s.db["appeals"]
+	sql := "CREATE FUNCTION app." + name + "() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN " +
+		"IF NEW.appeal_id=TG_ARGV[0] AND NEW.status='delivered' THEN " +
+		"RAISE LOG 'test: interrupted correction confirmation'; RETURN NULL; END IF; RETURN NEW; END $$"
+	if _, err := db.Exec(s.t.Context(), sql); err != nil {
+		s.t.Fatal(err)
+	}
+	s.t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := db.Exec(ctx, "DROP FUNCTION IF EXISTS app."+name+"() CASCADE"); err != nil {
+			s.t.Error(err)
+		}
+	})
+	literal := "'" + strings.ReplaceAll(appealID, "'", "''") + "'"
+	if _, err := db.Exec(s.t.Context(), "CREATE TRIGGER "+name+" BEFORE UPDATE ON app.correction_outbox FOR EACH ROW EXECUTE FUNCTION app."+name+"("+literal+")"); err != nil {
+		s.t.Fatal(err)
+	}
+	return func() {
+		if _, err := db.Exec(s.t.Context(), "DROP TRIGGER "+name+" ON app.correction_outbox"); err != nil {
+			s.t.Fatal(err)
+		}
+		if _, err := db.Exec(s.t.Context(), "UPDATE app.correction_outbox SET leased_until=clock_timestamp() WHERE appeal_id=$1", appealID); err != nil {
+			s.t.Fatal(err)
+		}
+	}
+}
+
+func (s *stack) waitForLostConfirmation(appealID string) {
+	s.t.Helper()
+	ctx, cancel := context.WithTimeout(s.t.Context(), 15*time.Second)
+	defer cancel()
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		var revisions int
+		if err := s.db["answers"].QueryRow(ctx, "SELECT count(*) FROM app.check_versions WHERE appeal_id=$1", appealID).Scan(&revisions); err != nil {
+			s.t.Fatal(err)
+		}
+		var status, lastError string
+		var leased bool
+		if err := s.db["appeals"].QueryRow(ctx, "SELECT status,coalesce(last_error,''),lease_owner IS NOT NULL FROM app.correction_outbox WHERE appeal_id=$1", appealID).Scan(&status, &lastError, &leased); err != nil {
+			s.t.Fatal(err)
+		}
+		if status == "failed" {
+			s.t.Fatalf("worker failed before confirmation: %s", lastError)
+		}
+		if revisions == 1 && status == "pending" && leased {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			s.t.Fatal("worker did not commit correction under lease")
 		case <-tick.C:
 		}
 	}
