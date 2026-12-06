@@ -64,6 +64,7 @@ type IntakeRules interface {
 type IntakeStore interface {
 	// Accept checks for a prior key, then verifies and persists a fresh sheet atomically.
 	// A replay bypasses mutable eligibility checks and returns the originally accepted sheet.
+	// The eligibility callback runs under the transaction lock and must only read local rules.
 	Accept(context.Context, AnswerSheet, string, [32]byte, func(context.Context) error) (IntakeResult, error)
 }
 
