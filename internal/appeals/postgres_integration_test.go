@@ -5,7 +5,6 @@ package appeals
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"os"
 	"testing"
@@ -53,11 +52,33 @@ func TestPostgresAppealLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	submission.ContestedVersionID = "v2"
-	uphold, _, err := service.Submit(ctx, submission, "lead", "key2", now)
-	if err != nil {
-		t.Fatal(err)
+	type submissionResult struct {
+		appeal Appeal
+		err    error
 	}
-	cmd := DecisionInput{Status: Upheld, ActorID: "member", Now: now, Changes: []Change{{TaskCode: "q", Verdict: json.RawMessage(`"correct"`)}}}
+	concurrent := make(chan submissionResult, 2)
+	start := make(chan struct{})
+	for _, key := range []string{"key2", "key3"} {
+		go func() {
+			<-start
+			created, _, err := service.Submit(ctx, submission, "lead", key, now)
+			concurrent <- submissionResult{created, err}
+		}()
+	}
+	close(start)
+	first, second := <-concurrent, <-concurrent
+	if second.err == nil {
+		first, second = second, first
+	}
+	if first.err != nil || !errors.Is(second.err, ErrDuplicate) {
+		t.Fatalf("concurrent duplicate: %+v %+v", first, second)
+	}
+	uphold := first.appeal
+	var submissions int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM app.appeals WHERE tournament_id=$1 AND contested_version_id='v2'", tournament).Scan(&submissions); err != nil || submissions != 1 {
+		t.Fatalf("concurrent submissions: %d %v", submissions, err)
+	}
+	cmd := DecisionInput{Status: Upheld, ActorID: "member", Now: now, Changes: []Change{{TaskCode: "q", Verdict: Patch[string]{Set: true, Value: "correct"}}}}
 	outcomes := make(chan error, 2)
 	for range 2 {
 		go func() { _, err := store.Decide(ctx, tournament, uphold.ID, cmd); outcomes <- err }()

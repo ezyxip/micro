@@ -7,11 +7,21 @@ import (
 	"time"
 
 	"github.com/ezyxip/micro/internal/answers"
+	"github.com/ezyxip/micro/internal/servicehttp"
 )
 
 const referencePath = "/internal/v1/tournaments/{tournament}/team-participations/{team}/check-versions/{version}"
 
 func (api API) RegisterInternal(mux *http.ServeMux) {
+	if api.Ready != nil {
+		mux.HandleFunc("GET /internal/v1/ready", func(w http.ResponseWriter, r *http.Request) {
+			if !appealsPeer(r) {
+				problem(w, http.StatusForbidden, "forbidden")
+				return
+			}
+			api.Ready(w, r)
+		})
+	}
 	mux.HandleFunc("GET "+referencePath, api.reference)
 	mux.HandleFunc("PUT /internal/v1/appeal-corrections/{appealId}", api.applyAppeal)
 }
@@ -51,7 +61,13 @@ func (api API) applyAppeal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var cmd answers.AppealCorrection
-	if !decode(w, r, &cmd) {
+	const correctionLimit = 1 << 20
+	if err := servicehttp.DecodeJSON(w, r, &cmd, correctionLimit); err != nil {
+		if _, large := errors.AsType[*http.MaxBytesError](err); large {
+			problem(w, http.StatusRequestEntityTooLarge, "body_too_large")
+		} else {
+			problem(w, http.StatusBadRequest, "invalid_request")
+		}
 		return
 	}
 	id := r.PathValue("appealId")

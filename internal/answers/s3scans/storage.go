@@ -11,12 +11,11 @@ import (
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
+
+	"github.com/ezyxip/micro/internal/answers"
 )
 
-const MaxSize int64 = 20 << 20
 const partSize = 5 << 20
-
-var ErrTooLarge = errors.New("scan exceeds size limit")
 
 type Storage struct {
 	client *minio.Core
@@ -52,7 +51,7 @@ func (s *Storage) Put(ctx context.Context, key, contentType string, src io.Reade
 		}
 	}()
 	buffer := make([]byte, partSize)
-	limited := io.LimitReader(src, MaxSize+1)
+	limited := io.LimitReader(src, answers.MaxScanSize+1)
 	var parts []minio.CompletePart
 	for {
 		n, readErr := io.ReadFull(limited, buffer)
@@ -60,8 +59,8 @@ func (s *Storage) Put(ctx context.Context, key, contentType string, src io.Reade
 			return 0, readErr
 		}
 		size += int64(n)
-		if size > MaxSize {
-			return 0, ErrTooLarge
+		if size > answers.MaxScanSize {
+			return 0, answers.ErrScanTooLarge
 		}
 		if n == 0 {
 			break

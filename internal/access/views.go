@@ -32,15 +32,14 @@ func (t *Tournament) Permissions(userID string, scope Scope) Permissions {
 	}
 	view.Roles = t.roles(userID)
 	view.TeamLeader = scope.TeamParticipationID != "" && t.leaders[scope.TeamParticipationID] == userID
-	for _, action := range []Action{
-		ManageCommittee, ManageTeamLeader, ReadAudit, CreateAnswerSheet, ReadAnswerSheet, UploadScan, ReadScan,
-		ReadCheck, CreateCheck, CorrectCheck, CreateAppeal, ReadAppeal, DecideAppeal,
-	} {
-		if t.Authorize(userID, action, scope) {
-			view.Actions = append(view.Actions, action)
-		}
+	for _, role := range view.Roles {
+		view.Actions = append(view.Actions, rolePermissions[role]...)
+	}
+	if view.TeamLeader {
+		view.Actions = append(view.Actions, leaderActions...)
 	}
 	slices.Sort(view.Actions)
+	view.Actions = slices.Compact(view.Actions)
 	return view
 }
 

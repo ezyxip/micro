@@ -11,13 +11,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
-	"fmt"
 	"log"
 	"math/big"
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 )
 
@@ -86,13 +84,42 @@ func generate(root string, now time.Time) error {
 	if err := os.WriteFile(filepath.Join(root, "jwt.pem"), encode("RSA PRIVATE KEY", x509.MarshalPKCS1PrivateKey(jwt)), 0600); err != nil {
 		return err
 	}
-	open, close := now.Add(-time.Hour).Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339)
-	window := fmt.Sprintf(`{"tournamentId":"integration","gameId":"game","opensAt":"%s","closesAt":"%s"`, open, close)
-	if err := os.WriteFile(filepath.Join(root, "answers", "rules.json"),
-		[]byte("["+window+`,"admittedTeamParticipationIds":["team","other"]},`+strings.Replace(window, `"integration"`, `"authorization"`, 1)+`,"admittedTeamParticipationIds":["team","other"]}]`), 0644); err != nil {
+	return writeRules(root, now, []string{"integration","authorization"})
+}
+
+type testWindow struct {
+	TournamentID string    `json:"tournamentId"`
+	GameID       string    `json:"gameId"`
+	OpensAt      time.Time `json:"opensAt"`
+	ClosesAt     time.Time `json:"closesAt"`
+}
+
+func writeRules(root string, now time.Time, tournaments []string) error {
+	type intakeWindow struct {
+		testWindow
+		Admitted []string `json:"admittedTeamParticipationIds"`
+	}
+	var intake []intakeWindow
+	var appeal []testWindow
+	for _, tournament := range tournaments {
+		window := testWindow{tournament, "game", now.Add(-time.Hour), now.Add(time.Hour)}
+		intake = append(intake, intakeWindow{window, []string{"team", "other"}})
+		appeal = append(appeal, window)
+	}
+	intakeData, err := json.Marshal(intake)
+	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(root, "appeals", "rules.json"), []byte(`{"windows":[`+window+"},"+strings.Replace(window, `"integration"`, `"authorization"`, 1)+"}]}"), 0644)
+	if err := os.WriteFile(filepath.Join(root, "answers", "rules.json"), intakeData, 0644); err != nil {
+		return err
+	}
+	appealData, err := json.Marshal(struct {
+		Windows []testWindow `json:"windows"`
+	}{appeal})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(root, "appeals", "rules.json"), appealData, 0644)
 }
 
 func certificate(name string, serial int64, now time.Time) *x509.Certificate {

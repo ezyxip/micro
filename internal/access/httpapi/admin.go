@@ -22,20 +22,23 @@ func (api *API) RegisterPublic(mux *http.ServeMux) {
 }
 
 func (api *API) assignRole(w http.ResponseWriter, r *http.Request) {
-	api.change(w, r, "committee.role.assign", "committee_member", r.PathValue("user"), func(v *access.Tournament, actor access.Actor) error {
-		return v.AssignRole(actor, r.PathValue("user"), access.Role(r.PathValue("role")))
+	userID, role := r.PathValue("user"), access.Role(r.PathValue("role"))
+	api.change(w, r, access.AuditRecord{Action: "committee.role.assign", ObjectType: "committee_member", ObjectID: userID, Role: role}, func(v *access.Tournament, actor access.Actor) error {
+		return v.AssignRole(actor, userID, role)
 	})
 }
 
 func (api *API) revokeRole(w http.ResponseWriter, r *http.Request) {
-	api.change(w, r, "committee.role.revoke", "committee_member", r.PathValue("user"), func(v *access.Tournament, actor access.Actor) error {
-		return v.RevokeRole(actor, r.PathValue("user"), access.Role(r.PathValue("role")))
+	userID, role := r.PathValue("user"), access.Role(r.PathValue("role"))
+	api.change(w, r, access.AuditRecord{Action: "committee.role.revoke", ObjectType: "committee_member", ObjectID: userID, Role: role}, func(v *access.Tournament, actor access.Actor) error {
+		return v.RevokeRole(actor, userID, role)
 	})
 }
 
 func (api *API) removeMember(w http.ResponseWriter, r *http.Request) {
-	api.change(w, r, "committee.member.remove", "committee_member", r.PathValue("user"), func(v *access.Tournament, actor access.Actor) error {
-		return v.RemoveMember(actor, r.PathValue("user"))
+	userID := r.PathValue("user")
+	api.change(w, r, access.AuditRecord{Action: "committee.member.remove", ObjectType: "committee_member", ObjectID: userID}, func(v *access.Tournament, actor access.Actor) error {
+		return v.RemoveMember(actor, userID)
 	})
 }
 
@@ -50,16 +53,17 @@ func (api *API) confirmLeader(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	record := adminRecord(actor.UserID, "team.leader.confirm", "team_participation", r.PathValue("team"), "administrator")
-	record.TargetUserID = body.UserID
+	teamID, userID := r.PathValue("team"), body.UserID
+	record := access.AuditRecord{ActorID: actor.UserID, Action: "team.leader.confirm", ObjectType: "team_participation", ObjectID: teamID, TargetUserID: userID, Reason: "administrator"}
 	api.update(w, r, record, func(v *access.Tournament) error {
-		return v.ConfirmLeader(actor, r.PathValue("team"), body.UserID)
+		return v.ConfirmLeader(actor, teamID, userID)
 	})
 }
 
 func (api *API) revokeLeader(w http.ResponseWriter, r *http.Request) {
-	api.change(w, r, "team.leader.revoke", "team_participation", r.PathValue("team"), func(v *access.Tournament, actor access.Actor) error {
-		return v.RevokeLeader(actor, r.PathValue("team"), r.PathValue("user"))
+	teamID, userID := r.PathValue("team"), r.PathValue("user")
+	api.change(w, r, access.AuditRecord{Action: "team.leader.revoke", ObjectType: "team_participation", ObjectID: teamID, TargetUserID: userID}, func(v *access.Tournament, actor access.Actor) error {
+		return v.RevokeLeader(actor, teamID, userID)
 	})
 }
 
@@ -68,21 +72,17 @@ func (api *API) bootstrapAdministrator(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusForbidden, "forbidden")
 		return
 	}
-	record := adminRecord("service:access-bootstrap", "committee.role.assign", "committee_member", r.PathValue("user"), "technical_assignment")
-	record.Role = access.TournamentAdmin
+	userID := r.PathValue("user")
+	record := access.AuditRecord{ActorID: "service:access-bootstrap", Action: "committee.role.assign", ObjectType: "committee_member", ObjectID: userID, Role: access.TournamentAdmin, Reason: "technical_assignment"}
 	api.update(w, r, record, func(v *access.Tournament) error {
-		return v.AssignRole(access.Actor{TrustedService: true}, r.PathValue("user"), access.TournamentAdmin)
+		return v.AssignRole(access.Actor{TrustedService: true}, userID, access.TournamentAdmin)
 	})
 }
 
-func (api *API) change(w http.ResponseWriter, r *http.Request, action, objectType, objectID string, mutate func(*access.Tournament, access.Actor) error) {
+func (api *API) change(w http.ResponseWriter, r *http.Request, record access.AuditRecord, mutate func(*access.Tournament, access.Actor) error) {
 	actor, ok := api.Authenticate(w, r)
 	if ok {
-		record := adminRecord(actor.UserID, action, objectType, objectID, "administrator")
-		record.Role = access.Role(r.PathValue("role"))
-		if objectType == "team_participation" {
-			record.TargetUserID = r.PathValue("user")
-		}
+		record.ActorID, record.Reason = actor.UserID, "administrator"
 		api.update(w, r, record, func(v *access.Tournament) error { return mutate(v, actor) })
 	}
 }
@@ -102,11 +102,5 @@ func (api *API) update(w http.ResponseWriter, r *http.Request, record access.Aud
 		problem(w, http.StatusConflict, "last_administrator")
 	default:
 		problem(w, http.StatusServiceUnavailable, "unavailable")
-	}
-}
-
-func adminRecord(actor, action, objectType, objectID, reason string) access.AuditRecord {
-	return access.AuditRecord{
-		ActorID: actor, Action: action, ObjectType: objectType, ObjectID: objectID, Reason: reason,
 	}
 }

@@ -78,3 +78,25 @@ func TestIntakeEligibilityAndIdempotency(t *testing.T) {
 		t.Fatalf("expected idempotency conflict, got %v", err)
 	}
 }
+
+func TestIntakeRejectsInvalidText(t *testing.T) {
+	store := &memoryIntake{}
+	intake := Intake{Store: store, Rules: &fixedRules{open: true, admitted: true}}
+	for _, value := range []string{"bad\xff", "bad\x00"} {
+		input := IntakeInput{GameScope: GameScope{"t", "g", "team"}, Answers: []Answer{{TaskCode: "q", Value: value}}}
+		_, err := intake.Submit(t.Context(), input, "operator", "key", time.Now())
+		var invalid *ValidationError
+		if !errors.As(err, &invalid) || len(invalid.Fields) != 1 || invalid.Fields[0] != (FieldError{"answers[0].value", "invalid_text"}) || store.sheet.ID != "" {
+			t.Fatalf("value %q: validation=%+v error=%v persisted=%q", value, invalid, err, store.sheet.ID)
+		}
+	}
+}
+
+func TestIntakeFingerprintV1(t *testing.T) {
+	input := IntakeInput{GameScope: GameScope{"t", "g", "team"}, Answers: []Answer{{TaskCode: "q", Value: "<"}}}
+	data, err := marshalIntakeFingerprint(input)
+	const previous = `{"tournamentId":"t","gameId":"g","teamParticipationId":"team","answers":[{"taskCode":"q","value":"\u003c"}]}`
+	if err != nil || string(data) != previous {
+		t.Fatalf("fingerprint payload=%s, error=%v", data, err)
+	}
+}

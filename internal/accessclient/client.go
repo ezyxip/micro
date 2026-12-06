@@ -4,50 +4,32 @@ package accessclient
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
-	"os"
 	"time"
 
-	"github.com/ezyxip/micro/internal/identity"
 	"github.com/ezyxip/micro/internal/servicehttp"
 )
 
-var ErrDenied = errors.New("permission denied")
+var (
+	ErrDenied      = errors.New("permission denied")
+	ErrUnavailable = errors.New("access authorization unavailable")
+)
 
 type Client struct {
-	identity *identity.Verifier
-	http     *http.Client
-	base     string
+	http *http.Client
+	base string
 }
 
-func FromEnvironment(service string) (*Client, error) {
-	endpoint := os.Getenv("ACCESS_INTERNAL_URL")
-	issuer := os.Getenv("AUTH_ISSUER")
-	if endpoint == "" && issuer == "" {
-		return nil, nil
-	}
+func New(client *http.Client, endpoint string) (*Client, error) {
 	base, err := servicehttp.InternalEndpoint(endpoint)
 	if err != nil {
 		return nil, err
 	}
-	verifier, err := identity.NewVerifier(os.Getenv("APP_ENV"), issuer, os.Getenv("AUTH_AUDIENCE"), os.Getenv("AUTH_JWKS_URL"))
-	if err != nil {
-		return nil, err
-	}
-	client, err := servicehttp.TLSClient(os.Getenv(service+"_TLS_CERT_FILE"), os.Getenv(service+"_TLS_KEY_FILE"), os.Getenv("SERVICE_CA_FILE"))
-	if err != nil {
-		return nil, err
-	}
-	return &Client{identity: verifier, http: client, base: base}, nil
+	return &Client{http: client, base: base}, nil
 }
 
-func (c *Client) Close() { c.http.CloseIdleConnections() }
-
-func (c *Client) Authorize(ctx context.Context, bearer, action, tournament, team string) (string, error) {
-	actor, err := c.identity.Subject(ctx, bearer)
-	if err != nil {
-		return "", err
-	}
+func (c *Client) Authorize(ctx context.Context, actor, action, tournament, team string) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	kind := "tournament"
@@ -63,13 +45,20 @@ func (c *Client) Authorize(ctx context.Context, bearer, action, tournament, team
 	if team != "" {
 		payload.Resource["teamParticipationId"] = team
 	}
-	var response struct{ Allowed *bool }
+	var response struct {
+		Allowed *bool `json:"allowed"`
+	}
 	status, err := servicehttp.ExchangeJSON(ctx, c.http, http.MethodPost, c.base+"/internal/v1/authorize", payload, &response)
-	if err != nil || status != http.StatusOK || response.Allowed == nil {
-		return "", identity.ErrUnavailable
+	switch {
+	case err != nil:
+		return fmt.Errorf("%w: exchange authorization (HTTP %d): %w", ErrUnavailable, status, err)
+	case status != http.StatusOK:
+		return fmt.Errorf("%w: unexpected HTTP status %d", ErrUnavailable, status)
+	case response.Allowed == nil:
+		return fmt.Errorf("%w: response missing allowed", ErrUnavailable)
+	case !*response.Allowed:
+		return ErrDenied
+	default:
+		return nil
 	}
-	if !*response.Allowed {
-		return "", ErrDenied
-	}
-	return actor, nil
 }
