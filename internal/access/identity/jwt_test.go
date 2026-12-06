@@ -139,7 +139,12 @@ func TestJWKSRefreshDoesNotBlockCacheOrCancellation(t *testing.T) {
 	defer cancel()
 	go func() { _, err := v.key(ctx, "miss"); done <- err }()
 	<-started
-	defer func() { close(release); <-done }()
+	defer func() {
+		close(release)
+		if err := <-done; !errors.Is(err, ErrUnavailable) {
+			t.Errorf("refresh completion: %v", err)
+		}
+	}()
 	if got, err := v.key(ctx, "cached"); got != cached || err != nil {
 		t.Fatalf("cached key = %v, %v", got, err)
 	}
