@@ -58,7 +58,7 @@ func permits(role Role, action Action) bool {
 var leaderActions = []Action{CreateAppeal, ReadAppeal, ReadAnswerSheet, ReadCheck, ReadScan}
 
 func leaderPermits(action Action) bool {
-    return slices.Contains(leaderActions, action)
+	return slices.Contains(leaderActions, action)
 }
 
 // Known reports whether action is in the service contract.
