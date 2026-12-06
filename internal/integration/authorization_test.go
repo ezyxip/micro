@@ -11,6 +11,7 @@ import (
 )
 
 func TestAuthorizationContainers(t *testing.T) {
+	// The rules fixture uses this ID. Each make integration-test run uses its own database.
 	s := newStack(t, "authorization")
 	const foreign = "authorization-foreign"
 	t.Cleanup(func() {
@@ -32,13 +33,32 @@ func TestAuthorizationContainers(t *testing.T) {
 	s.leaderFor("other")
 	s.json(http.MethodPost, strings.Replace(intake, s.path(), "/v1/tournaments/"+foreign, 1), s.operator, "foreign", sheet, 403)
 	s.json(http.MethodPost, strings.Replace(submit, s.path(), "/v1/tournaments/"+foreign, 1), s.leader, "foreign", appeal, 403)
-	_, version := s.sheet("team", "allowed")
+	sheetURL, version := s.sheet("team", "allowed")
+	s.checkTLSBoundaries(version)
 	s.json(http.MethodPost, submit, s.leader, "missing", appeal, 404)
 	s.json(http.MethodPost, submit, s.leader, "foreign-version",
 		`{"teamParticipationId":"other","contestedCheckVersionId":"`+version+`"}`, 404)
 	opened := parse[struct{ AppealID string }](t, s.json(http.MethodPost, submit, s.leader, "allowed",
 		`{"teamParticipationId":"team","contestedCheckVersionId":"`+version+`"}`, 201))
 	s.role(http.MethodPut, "commission", "appeal_commission_member")
+	s.json(http.MethodPost, submit+"/"+opened.AppealID+"/uphold", s.commission, "", `{"changes":[{"taskCode":"typo","verdict":"correct"}]}`, 400)
+	t.Run("access unavailable", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		t.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			if output, err := s.compose(ctx, "up", "-d", "--wait", "--no-deps", "access"); err != nil {
+				t.Errorf("restart access: %v: %s", err, output)
+			}
+		})
+		if output, err := s.compose(ctx, "stop", "access"); err != nil {
+			t.Fatalf("stop access: %v: %s", err, output)
+		}
+		s.json(http.MethodPost, intake, s.operator, "unavailable", strings.Replace(sheet, `"q"`, `"unused"`, 1), 503)
+		s.json(http.MethodPost, submit, s.leader, "unavailable", appeal, 503)
+		s.json(http.MethodGet, sheetURL+"/checks", s.operator, "", "", 503)
+	})
 	s.role(http.MethodDelete, "commission", "appeal_commission_member")
 	s.json(http.MethodPost, submit+"/"+opened.AppealID+"/reject", s.commission, "", `{"reason":"revoked"}`, 403)
 	s.role(http.MethodDelete, "operator", "intake_operator")
@@ -57,5 +77,25 @@ func TestAuthorizationContainers(t *testing.T) {
 		if err := s.db[check.db].QueryRow(t.Context(), check.query, s.tournament, foreign).Scan(&count); err != nil || count != check.want {
 			t.Fatalf("%s side effects: count=%d want=%d err=%v", check.db, count, check.want, err)
 		}
+	}
+}
+
+func (s *stack) checkTLSBoundaries(version string) {
+	s.t.Helper()
+	authorize := mustEnv(s.t, "TEST_ACCESS_INTERNAL_URL") + "/internal/v1/authorize"
+	bootstrap := mustEnv(s.t, "TEST_ACCESS_INTERNAL_URL") + "/internal/v1/tournaments/" + s.tournament + "/administrators/admin"
+	body := []byte(`{"subject":"operator","action":"scan:upload","tournamentId":"` + s.tournament + `","resource":{"kind":"tournament"}}`)
+	s.request(s.internal("answers"), requestSpec{method: http.MethodPost, url: authorize, body: body}, 200)
+	s.request(s.internal("access-bootstrap"), requestSpec{method: http.MethodPost, url: authorize, body: body}, 403)
+	s.request(s.internal("appeals"), requestSpec{method: http.MethodPut, url: bootstrap}, 403)
+	answer := mustEnv(s.t, "TEST_ANSWERS_INTERNAL_URL") + "/internal/v1/tournaments/" + s.tournament + "/team-participations/team/check-versions/" + version
+	s.request(s.internal("answers"), requestSpec{method: http.MethodGet, url: answer}, 403)
+	client := s.internal("answers")
+	client.Transport.(*http.Transport).TLSClientConfig.Certificates = nil
+	if response, err := client.Get(authorize); err == nil {
+		if err := response.Body.Close(); err != nil {
+			s.t.Error(err)
+		}
+		s.t.Fatal("access listener accepted client without certificate")
 	}
 }

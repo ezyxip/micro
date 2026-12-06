@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -86,7 +87,7 @@ func newStack(t *testing.T, tournament string) *stack {
 	})
 	bootstrap := s.internal("access-bootstrap")
 	url := mustEnv(t, "TEST_ACCESS_INTERNAL_URL") + "/internal/v1/tournaments/" + tournament + "/administrators/admin"
-	s.request(bootstrap, http.MethodPut, url, "", "", "", nil, 204)
+	s.request(bootstrap, requestSpec{method: http.MethodPut, url: url}, http.StatusNoContent)
 	return s
 }
 
@@ -101,8 +102,14 @@ func (s *stack) internal(service string) *http.Client {
 	return client
 }
 
-func (s *stack) request(client *http.Client, method, url, token, key, contentType string, body []byte, want int) []byte {
+type requestSpec struct {
+	method, url, token, key, contentType string
+	body                                 []byte
+}
+
+func (s *stack) request(client *http.Client, spec requestSpec, want int) []byte {
 	s.t.Helper()
+	method, url, token, key, contentType, body := spec.method, spec.url, spec.token, spec.key, spec.contentType, spec.body
 	req, err := http.NewRequestWithContext(s.t.Context(), method, url, bytes.NewReader(body))
 	if err != nil {
 		s.t.Fatal(err)
@@ -137,7 +144,7 @@ func (s *stack) request(client *http.Client, method, url, token, key, contentTyp
 
 func (s *stack) json(method, url, token, key, body string, want int) []byte {
 	s.t.Helper()
-	return s.request(s.public, method, url, token, key, "application/json", []byte(body), want)
+	return s.request(s.public, requestSpec{method: method, url: url, token: token, key: key, contentType: "application/json", body: []byte(body)}, want)
 }
 
 func parse[T any](t *testing.T, data []byte) T {
@@ -173,4 +180,15 @@ func (s *stack) sheet(team, key string) (url, version string) {
 		s.t.Fatal("missing sheet or version id")
 	}
 	return url, initial.CheckVersionID
+}
+
+func (s *stack) compose(ctx context.Context, args ...string) ([]byte, error) {
+	s.t.Helper()
+	project := mustEnv(s.t, "TEST_COMPOSE_PROJECT")
+	if !strings.HasPrefix(project, "micro-test-") {
+		s.t.Fatalf("unexpected test Compose project %q", project)
+	}
+	cli := exec.CommandContext(ctx, "docker", append([]string{"compose", "-p", project, "-f", "deploy/compose.test.yaml"}, args...)...)
+	cli.Dir = filepath.Join("..", "..")
+	return cli.CombinedOutput()
 }
