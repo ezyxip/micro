@@ -47,7 +47,7 @@ func (api API) uploadScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sheet := r.PathValue("sheet")
-	if _, err := api.Reviews.Sheet(ctx, scope, sheet); err != nil {
+	if _, err := api.Sheets.Sheet(ctx, scope, sheet); err != nil {
 		fail(w, err)
 		return
 	}
@@ -144,7 +144,7 @@ func (api API) listScans(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sheet := r.PathValue("sheet")
-	if _, err := api.Reviews.Sheet(ctx, scope, sheet); err != nil {
+	if _, err := api.Sheets.Sheet(ctx, scope, sheet); err != nil {
 		fail(w, err)
 		return
 	}
@@ -173,7 +173,7 @@ func (api API) downloadScan(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, "invalid_request")
 		return
 	}
-	if _, err := api.Reviews.Sheet(ctx, scope, sheet); err != nil {
+	if _, err := api.Sheets.Sheet(ctx, scope, sheet); err != nil {
 		fail(w, err)
 		return
 	}
