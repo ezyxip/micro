@@ -14,6 +14,7 @@
 - [Разделение тестов](doc/decisions/0001-test-boundaries.md)
 - [Запуск и окружения](doc/decisions/0002-runtime-and-environments.md)
 - [Разделение на три сервиса](doc/decisions/0003-three-services.md)
+- [Решения и допущения по открытым вопросам домена (Д1, Д3, Д6)](doc/decisions/0004-domain-hotspots-d1-d3-d6.md)
 
 ## Требования
 
