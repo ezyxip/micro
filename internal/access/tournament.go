@@ -4,6 +4,7 @@ package access
 import (
 	"errors"
 	"strings"
+	"unicode/utf8"
 )
 
 var (
@@ -12,8 +13,8 @@ var (
 	ErrLastAdministrator = errors.New("cannot remove the last tournament administrator")
 )
 
-// Actor is the authenticated identity of a mutation caller. TrustedService is
-// set only by the caller's authentication boundary for an authorized service.
+// Actor identifies a user or the authenticated administrator bootstrap service.
+// TrustedService only authorizes assignment of the administrator role.
 type Actor struct {
 	UserID         string
 	TrustedService bool
@@ -43,7 +44,7 @@ func (t *Tournament) AssignRole(actor Actor, userID string, role Role) error {
 	if !validID(userID) || !knownRole(role) {
 		return ErrInvalidInput
 	}
-	if !t.canManage(actor, ManageCommittee) {
+	if !(actor.TrustedService && actor.UserID == "" && role == TournamentAdmin) && !t.canManage(actor, ManageCommittee) {
 		return ErrForbidden
 	}
 	roles := t.members[userID]
@@ -128,7 +129,7 @@ func (t *Tournament) Authorize(userID string, action Action, scope Scope) bool {
 
 func (t *Tournament) canManage(actor Actor, action Action) bool {
 	if actor.TrustedService {
-		return actor.UserID == ""
+		return false
 	}
 	return t.Authorize(actor.UserID, action, Scope{TournamentID: t.id})
 }
@@ -146,5 +147,5 @@ func (t *Tournament) lastAdministrator(userID string) bool {
 }
 
 func validID(id string) bool {
-	return id != "" && strings.TrimSpace(id) == id
+	return id != "" && utf8.ValidString(id) && !strings.ContainsRune(id, 0) && strings.TrimSpace(id) == id
 }
