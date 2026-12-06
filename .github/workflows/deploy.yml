@@ -31,6 +31,7 @@ jobs:
           persist-credentials: false
       - name: Deploy immutable images
         env:
+          DEPLOY_ENV: ${{ inputs.environment }}
           ANSWERS_DIGEST: ${{ inputs.answers_digest }}
           APPEALS_DIGEST: ${{ inputs.appeals_digest }}
           ACCESS_DIGEST: ${{ inputs.access_digest }}
@@ -47,7 +48,8 @@ jobs:
           printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          printf 'ANSWERS_DIGEST=%s\nAPPEALS_DIGEST=%s\nACCESS_DIGEST=%s\n' "$ANSWERS_DIGEST" "$APPEALS_DIGEST" "$ACCESS_DIGEST" > images.next.env
+          printf 'APP_ENV=%s\nANSWERS_DIGEST=%s\nAPPEALS_DIGEST=%s\nACCESS_DIGEST=%s\n' "$DEPLOY_ENV" "$ANSWERS_DIGEST" "$APPEALS_DIGEST" "$ACCESS_DIGEST" > images.next.env
           scp deploy/compose.release.yaml "$TARGET:compose.release.next.yaml"
           scp images.next.env "$TARGET:images.next.env"
-          ssh "$TARGET" 'set -eu; docker compose -p micro --env-file images.next.env -f compose.release.next.yaml pull; docker compose -p micro --env-file images.next.env -f compose.release.next.yaml up -d --wait --wait-timeout 120; mv compose.release.next.yaml compose.release.yaml; mv images.next.env images.env'
+          # Migrators are rerunnable and may partially advance services. See ADR 0005.
+          ssh "$TARGET" 'set -eu; docker compose -p micro --env-file runtime.env --env-file images.next.env -f compose.release.next.yaml pull; for service in answers appeals access; do docker compose -p micro --env-file runtime.env --env-file images.next.env -f compose.release.next.yaml run --rm --no-deps "$service" migrate; done; docker compose -p micro --env-file runtime.env --env-file images.next.env -f compose.release.next.yaml up -d --wait --wait-timeout 120; mv compose.release.next.yaml compose.release.yaml; mv images.next.env images.env'
