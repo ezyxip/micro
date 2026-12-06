@@ -71,3 +71,28 @@ func TestCheckPostgresLifecycle(t *testing.T) {
 		t.Fatalf("reviewed sheet remained in queue: %+v %v", queue, err)
 	}
 }
+
+func TestQueueCursor(t *testing.T) {
+	store, scope := testRepository(t)
+	intake := Intake{Store: store, Rules: &fixedRules{open: true, admitted: true}}
+	now := time.Now()
+	for _, task := range []string{"a", "b"} {
+		if _, err := intake.Submit(t.Context(), IntakeInput{GameScope: scope, Answers: []Answer{{TaskCode: task}}}, "judge", task, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	queue, err := store.Queue(t.Context(), scope.TournamentID, scope.GameID, "")
+	if err != nil || len(queue) != 2 || !queue[0].AcceptedAt.Equal(queue[1].AcceptedAt) || queue[0].SheetID >= queue[1].SheetID {
+		t.Fatalf("queue=%+v err=%v", queue, err)
+	}
+	next, err := store.Queue(t.Context(), scope.TournamentID, scope.GameID, queue[0].SheetID)
+	if err != nil || len(next) != 1 || next[0].SheetID != queue[1].SheetID {
+		t.Fatalf("next=%+v err=%v", next, err)
+	}
+	for _, cursor := range []struct{ game, id string }{{scope.GameID, "missing"}, {"another", queue[0].SheetID}} {
+		items, err := store.Queue(t.Context(), scope.TournamentID, cursor.game, cursor.id)
+		if err != nil || len(items) != 0 {
+			t.Fatalf("cursor=%+v items=%+v err=%v", cursor, items, err)
+		}
+	}
+}

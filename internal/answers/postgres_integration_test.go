@@ -64,18 +64,32 @@ func TestIntakePostgresReplay(t *testing.T) {
 	if _, err := intake.Submit(ctx, input, "operator", "key", time.Now()); !errors.Is(err, ErrIdempotencyConflict) {
 		t.Fatalf("expected content conflict, got %v", err)
 	}
-	if _, err := intake.Submit(ctx, input, "operator", "other", time.Now()); !errors.Is(err, ErrTaskAlreadySubmitted) {
-		t.Fatalf("expected task conflict, got %v", err)
+	input.Answers[0].TaskCode = "race"
+	start := make(chan struct{})
+	for _, key := range []string{"fast", "other"} {
+		go func() {
+			<-start
+			result, err := intake.Submit(ctx, input, "operator", key, time.Now())
+			results <- outcome{result, err}
+		}()
+	}
+	close(start)
+	first, second = <-results, <-results
+	if second.err == nil {
+		first, second = second, first
+	}
+	if first.err != nil || !errors.Is(second.err, ErrTaskAlreadySubmitted) {
+		t.Fatalf("expected one winner and one task conflict: %+v %+v", first, second)
 	}
 	var sheets, keys int
 	err := store.pool.QueryRow(ctx, `SELECT
 		(SELECT count(*) FROM app.answer_sheets WHERE tournament_id=$1),
 		(SELECT count(*) FROM app.intake_keys WHERE tournament_id=$1)`, scope.TournamentID).Scan(&sheets, &keys)
-	if err != nil || sheets != 1 || keys != 1 {
+	if err != nil || sheets != 2 || keys != 2 {
 		t.Fatalf("unexpected persisted rows: sheets=%d keys=%d err=%v", sheets, keys, err)
 	}
 	input.Answers[0].TaskCode = "q2"
-	if _, err := intake.Submit(ctx, input, "operator", "other", time.Now()); err != nil {
+	if _, err := intake.Submit(ctx, input, "operator", "third", time.Now()); err != nil {
 		t.Fatalf("a second sheet with a distinct task should succeed: %v", err)
 	}
 }
