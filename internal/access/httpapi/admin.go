@@ -21,23 +21,23 @@ func (api *API) RegisterPublic(mux *http.ServeMux) {
 }
 
 func (api *API) assignRole(w http.ResponseWriter, r *http.Request) {
-    userID := r.PathValue("user")
-    role := access.Role(r.PathValue("role"))
+	userID := r.PathValue("user")
+	role := access.Role(r.PathValue("role"))
 	api.change(w, r, func(v *access.Tournament, actor access.Actor) error {
 		return v.AssignRole(actor, userID, role)
 	})
 }
 
 func (api *API) revokeRole(w http.ResponseWriter, r *http.Request) {
-    userID := r.PathValue("user")
-    role := access.Role(r.PathValue("role"))
+	userID := r.PathValue("user")
+	role := access.Role(r.PathValue("role"))
 	api.change(w, r, func(v *access.Tournament, actor access.Actor) error {
 		return v.RevokeRole(actor, userID, role)
 	})
 }
 
 func (api *API) removeMember(w http.ResponseWriter, r *http.Request) {
-    userID := r.PathValue("user")
+	userID := r.PathValue("user")
 	api.change(w, r, func(v *access.Tournament, actor access.Actor) error {
 		return v.RemoveMember(actor, userID)
 	})
@@ -61,8 +61,8 @@ func (api *API) confirmLeader(w http.ResponseWriter, r *http.Request) {
 }
 
 func (api *API) revokeLeader(w http.ResponseWriter, r *http.Request) {
-    teamID := r.PathValue("team")
-    userID := r.PathValue("user")
+	teamID := r.PathValue("team")
+	userID := r.PathValue("user")
 	api.change(w, r, func(v *access.Tournament, actor access.Actor) error {
 		return v.RevokeLeader(actor, teamID, userID)
 	})
