@@ -77,7 +77,9 @@ type checkEvent struct {
 	Type          string    `json:"type"`
 	SchemaVersion int       `json:"schemaVersion"`
 	OccurredAt    time.Time `json:"occurredAt"`
-	GameScope
+	TournamentID string `json:"tournamentId"`
+	GameID string `json:"gameId"`
+	TeamParticipationID string `json:"teamParticipationId"`
 	SheetID        string `json:"answerSheetId"`
 	CheckVersionID string `json:"checkVersionId"`
 	Version        int64  `json:"version"`
@@ -92,7 +94,8 @@ func storeCheck(ctx context.Context, tx pgx.Tx, sheet AnswerSheet, version Check
 	}
 	event := checkEvent{
 		EventID: rand.Text(), Type: "check.version_recorded", SchemaVersion: 1, OccurredAt: version.RecordedAt,
-		GameScope: sheet.GameScope, SheetID: sheet.ID, CheckVersionID: version.ID, Version: version.Revision,
+		TournamentID:sheet.TournamentID, GameID:sheet.GameID, TeamParticipationID:sheet.TeamParticipationID,
+        SheetID: sheet.ID, CheckVersionID: version.ID, Version: version.Revision,
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO app.check_outbox (event_id,check_version_id,payload,occurred_at)
 		VALUES($1,$2,$3,$4)`, event.EventID, version.ID, event, event.OccurredAt); err != nil {

@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -14,6 +14,13 @@ import (
 )
 
 func main() {
+	if err := run(); err != nil {
+		slog.Error("answers API failed", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", servicehttp.Health)
 
@@ -21,8 +28,7 @@ func main() {
 	defer stop()
 	internal, closeDB, err := setupAnswers(ctx, mux)
 	if err != nil {
-		slog.Error("answers configuration failed", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("answers configuration: %w", err)
 	}
 	defer closeDB()
 	addr := os.Getenv("HTTP_ADDR")
@@ -31,29 +37,11 @@ func main() {
 	}
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 50 * time.Second, WriteTimeout: 50 * time.Second, IdleTimeout: time.Minute}
-	failed := make(chan error, 2)
+	listeners := []servicehttp.Listener{{Server: srv, Serve: srv.ListenAndServe}}
 	if internal != nil {
-		go func() {
-			failed <- internal.ListenAndServeTLS(os.Getenv("ANSWERS_TLS_CERT_FILE"), os.Getenv("ANSWERS_TLS_KEY_FILE"))
-		}()
+		listeners = append(listeners, servicehttp.Listener{Server: internal, Serve: func() error {
+			return internal.ListenAndServeTLS(os.Getenv("ANSWERS_TLS_CERT_FILE"), os.Getenv("ANSWERS_TLS_KEY_FILE"))
+		}})
 	}
-	go func() { failed <- srv.ListenAndServe() }()
-	select {
-	case err := <-failed:
-		if !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("HTTP server failed", "error", err)
-			os.Exit(1)
-		}
-	case <-ctx.Done():
-		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		err := srv.Shutdown(shutdown)
-		if internal != nil {
-			err = errors.Join(err, internal.Shutdown(shutdown))
-		}
-		if err != nil {
-			slog.Error("HTTP shutdown failed", "error", err)
-			os.Exit(1)
-		}
-	}
+	return servicehttp.Run(ctx, listeners...)
 }
