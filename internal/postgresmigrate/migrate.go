@@ -33,10 +33,10 @@ func Up(ctx context.Context, dsn, dir string) (err error) {
 	}
 	provider, err := goose.NewProvider(goose.DialectPostgres, db, os.DirFS(dir), goose.WithSessionLocker(locker))
 	if err != nil {
-		return fmt.Errorf("initialize SQL migrations: %w", err)
+		return fmt.Errorf("initialize SQL migrations in %q: %w", dir, err)
 	}
 	if _, err := provider.Up(ctx); err != nil {
-		return fmt.Errorf("apply SQL migrations: %w", err)
+		return fmt.Errorf("apply SQL migrations in %q: %w", dir, err)
 	}
 	return nil
 }
