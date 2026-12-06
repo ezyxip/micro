@@ -83,6 +83,12 @@ func TestAnswerIntakeHTTP(t *testing.T) {
 	body := `{"teamParticipationId":"team","answers":[{"taskCode":"q","value":""}]}`
 	call(t, mux, http.MethodPost, path, body, "", "key", 401)
 	call(t, mux, http.MethodPost, path, `{"teamParticipationId":"team","answers":[{"taskCode":"q"}]}`, "fixture", "key", 422)
+	malformed := strings.Replace(body, `"value":""`, "\"value\":\"\xff\"", 1)
+	call(t, mux, http.MethodPost, path, malformed, "fixture", "key", 400)
+	multiple := call(t, mux, http.MethodPost, path, `{"teamParticipationId":"team","answers":[{"taskCode":"q"},{"taskCode":"q","value":""}]}`, "fixture", "key", 422)
+	if !strings.Contains(multiple.Body.String(), "duplicate_task") || !strings.Contains(multiple.Body.String(), "required") {
+		t.Fatalf("expected both errors: %s", multiple.Body)
+	}
 	initial := call(t, mux, http.MethodPost, path, body, "fixture", "key", 201)
 	replay := call(t, mux, http.MethodPost, path, body, "fixture", "key", 200)
 	if initial.Body.String() != replay.Body.String() {
