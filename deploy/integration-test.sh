@@ -45,4 +45,6 @@ if [ "$anonymous_status" != 403 ]; then
     exit 1
 fi
 s3 -X DELETE "$scan_key" >/dev/null
+export TEST_SCAN_ENDPOINT="http://$scan_address" TEST_SCAN_BUCKET=scans
+export TEST_SCAN_ACCESS_KEY="$scan_access_key" TEST_SCAN_SECRET_KEY="$scan_secret_key"
 go test -race -count=1 -tags=integration ./...
