@@ -4,6 +4,7 @@ package access
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"os"
 	"testing"
@@ -23,7 +24,7 @@ func testPostgres(t *testing.T) (*Postgres, string) {
 		t.Fatal("invalid test database configuration")
 	}
 	t.Cleanup(pool.Close)
-	id := "test-" + t.Name()
+	id := "test-" + t.Name() + "-" + rand.Text()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -97,7 +98,7 @@ func TestPostgresConcurrentAdminRemoval(t *testing.T) {
 	for _, idOfAdmin := range []string{"a", "b"} {
 		go func() {
 			<-start
-			result <- store.Update(ctx, id, func(v *Tournament) error { return v.RemoveMember(system, idOfAdmin) })
+			result <- store.Update(ctx, id, func(v *Tournament) error { return v.RemoveMember(Actor{UserID: idOfAdmin}, idOfAdmin) })
 		}()
 	}
 	close(start)

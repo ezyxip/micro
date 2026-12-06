@@ -116,3 +116,27 @@ func TestTeamLeadership(t *testing.T) {
 		t.Fatal("revoked leadership still grants scan access")
 	}
 }
+
+func TestBootstrapScopeAndInvalidIDs(t *testing.T) {
+	tournament := tournamentWithAdmin(t, "A")
+	bootstrap := Actor{TrustedService: true}
+	for _, err := range []error{
+		tournament.AssignRole(bootstrap, "someone", Judge),
+		tournament.RevokeRole(bootstrap, "admin", TournamentAdmin),
+		tournament.RemoveMember(bootstrap, "admin"),
+		tournament.ConfirmLeader(bootstrap, "team", "someone"),
+		tournament.RevokeLeader(bootstrap, "team", "someone"),
+	} {
+		if !errors.Is(err, ErrForbidden) {
+			t.Errorf("bootstrap attempted another mutation: %v", err)
+		}
+	}
+	for _, id := range []string{"a\x00b", "a\xffb"} {
+		if _, err := NewTournament(id); !errors.Is(err, ErrInvalidInput) {
+			t.Errorf("invalid tournament ID %q: %v", id, err)
+		}
+		if err := tournament.AssignRole(bootstrap, id, TournamentAdmin); !errors.Is(err, ErrInvalidInput) {
+			t.Errorf("invalid user ID %q: %v", id, err)
+		}
+	}
+}
