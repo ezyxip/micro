@@ -11,8 +11,6 @@ x-runtime: &runtime
         path: ./go.mod
       - action: rebuild
         path: ./go.sum
-      - action: rebuild
-        path: ./migrations
 
 services:
   postgres:
