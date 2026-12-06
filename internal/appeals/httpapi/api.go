@@ -38,6 +38,7 @@ type API struct {
 	ChangeTasks ChangeTasks
 	Intake      appeals.Intake
 	Decisions   Decisions
+	Views       Views
 	Gate        Gate
 	Now         func() time.Time
 }
@@ -45,6 +46,7 @@ type API struct {
 const path = "/v1/tournaments/{tournament}/appeals"
 
 func (api API) Register(mux *http.ServeMux) {
+	api.registerViews(mux)
 	mux.HandleFunc("POST "+path, api.submit)
 	mux.HandleFunc("POST "+path+"/{appeal}/uphold", api.decide(appeals.Upheld))
 	mux.HandleFunc("POST "+path+"/{appeal}/reject", api.decide(appeals.Rejected))
