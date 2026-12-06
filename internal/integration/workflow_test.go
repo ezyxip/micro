@@ -32,7 +32,6 @@ func TestContainerWorkflow(t *testing.T) {
 	const suffix = `"}]}`
 	command := prefix + strings.Repeat("x", (256<<10)-len(prefix)-len(suffix)) + suffix
 	s.json(http.MethodPost, opened.url+"/uphold", s.commission, "", command, 200)
-	s.waitForLostConfirmation(opened.id)
 	restoreConfirmation()
 	s.waitForExecution(opened, 1)
 	history := s.history(approvedSheet)
@@ -173,7 +172,17 @@ func (s *stack) loseConfirmation(appealID string) func() {
 	db := s.db["appeals"]
 	sql := "CREATE FUNCTION app." + name + "() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN " +
 		"IF NEW.appeal_id=TG_ARGV[0] AND NEW.status='delivered' THEN " +
-		"RAISE LOG 'test: interrupted correction confirmation'; RETURN NULL; END IF; RETURN NEW; END $$"
+		"INSERT INTO app." + name + " VALUES (true); RETURN NULL; END IF; RETURN NEW; END $$"
+	if _, err := db.Exec(s.t.Context(), "CREATE TABLE app."+name+" (seen boolean NOT NULL)"); err != nil {
+		s.t.Fatal(err)
+	}
+	s.t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := db.Exec(ctx, "DROP TABLE app."+name); err != nil {
+			s.t.Error(err)
+		}
+	})
 	if _, err := db.Exec(s.t.Context(), sql); err != nil {
 		s.t.Fatal(err)
 	}
@@ -189,6 +198,7 @@ func (s *stack) loseConfirmation(appealID string) func() {
 		s.t.Fatal(err)
 	}
 	return func() {
+		s.waitForLostConfirmation(appealID, name)
 		if _, err := db.Exec(s.t.Context(), "DROP TRIGGER "+name+" ON app.correction_outbox"); err != nil {
 			s.t.Fatal(err)
 		}
@@ -198,7 +208,7 @@ func (s *stack) loseConfirmation(appealID string) func() {
 	}
 }
 
-func (s *stack) waitForLostConfirmation(appealID string) {
+func (s *stack) waitForLostConfirmation(appealID, marker string) {
 	s.t.Helper()
 	ctx, cancel := context.WithTimeout(s.t.Context(), 15*time.Second)
 	defer cancel()
@@ -217,7 +227,11 @@ func (s *stack) waitForLostConfirmation(appealID string) {
 		if status == "failed" {
 			s.t.Fatalf("worker failed before confirmation: %s", lastError)
 		}
-		if revisions == 1 && status == "pending" && leased {
+		var suppressed bool
+		if err := s.db["appeals"].QueryRow(ctx, "SELECT EXISTS (SELECT FROM app."+marker+")").Scan(&suppressed); err != nil {
+			s.t.Fatal(err)
+		}
+		if revisions == 1 && status == "pending" && leased && suppressed {
 			return
 		}
 		select {
