@@ -16,6 +16,7 @@ import (
 	"github.com/ezyxip/micro/internal/answers/httpapi"
 	"github.com/ezyxip/micro/internal/answers/s3scans"
 	"github.com/ezyxip/micro/internal/identity"
+	"github.com/ezyxip/micro/internal/servicehttp"
 )
 
 type intakeWindow struct {
@@ -70,22 +71,55 @@ func loadRules(path string) (intakeRules, error) {
 	return rules, nil
 }
 
-type accessGate struct{ *accessclient.Client }
+type accessGate struct {
+	authorization *accessclient.Client
+	identity      *identity.Verifier
+	transport     *http.Client
+}
+
+func loadAccessGate() (*accessGate, error) {
+	endpoint, issuer, audience, jwks := os.Getenv("ACCESS_INTERNAL_URL"), os.Getenv("AUTH_ISSUER"), os.Getenv("AUTH_AUDIENCE"), os.Getenv("AUTH_JWKS_URL")
+	if endpoint == "" && issuer == "" && audience == "" && jwks == "" {
+		return nil, nil
+	}
+	verifier, err := identity.NewVerifier(os.Getenv("APP_ENV"), issuer, audience, jwks)
+	if err != nil {
+		return nil, err
+	}
+	client, err := servicehttp.TLSClient(os.Getenv("ANSWERS_TLS_CERT_FILE"), os.Getenv("ANSWERS_TLS_KEY_FILE"), os.Getenv("SERVICE_CA_FILE"))
+	if err != nil {
+		return nil, err
+	}
+	gate, err := accessclient.New(client, endpoint)
+	if err != nil {
+		client.CloseIdleConnections()
+		return nil, err
+	}
+	return &accessGate{authorization: gate, identity: verifier, transport: client}, nil
+}
+
+func (g *accessGate) Close() { g.transport.CloseIdleConnections() }
 
 func (g accessGate) Authorize(ctx context.Context, bearer, action string, scope answers.GameScope) (string, error) {
-	actor, err := g.Client.Authorize(ctx, bearer, action, scope.TournamentID, scope.TeamParticipationID)
+	actor, err := g.identity.Subject(ctx, bearer)
+	if err == nil {
+		err = g.authorization.Authorize(ctx, actor, action, scope.TournamentID, scope.TeamParticipationID)
+	}
 	switch {
 	case errors.Is(err, identity.ErrInvalid):
 		return "", httpapi.ErrUnauthenticated
 	case errors.Is(err, accessclient.ErrDenied):
 		return "", httpapi.ErrForbidden
 	default:
-		return actor, err
+		if err != nil {
+			return "", err
+		}
+		return actor, nil
 	}
 }
 
 func setupAnswers(ctx context.Context, mux *http.ServeMux) (*http.Server, func(), error) {
-	client, err := accessclient.FromEnvironment("ANSWERS")
+	client, err := loadAccessGate()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -108,7 +142,7 @@ func setupAnswers(ctx context.Context, mux *http.ServeMux) (*http.Server, func()
 	api := httpapi.API{Intake: answers.Intake{Store: store, Rules: rules}, Reviews: store, Now: time.Now}
 	closeDB := pool.Close
 	if client != nil {
-		api.Gate = accessGate{client}
+		api.Gate = client
 		closeDB = func() { client.Close(); pool.Close() }
 	}
 	if endpoint := os.Getenv("S3_ENDPOINT"); endpoint != "" {

@@ -41,7 +41,9 @@ func TestAdminAPI(t *testing.T) {
 	prefix := "/v1/tournaments/" + id
 	internalPath := "/internal/v1/tournaments/" + id + "/administrators/admin"
 	expectStatus(t, internal, http.MethodPut, internalPath, "", "", "answers", 403)
+	expectStatus(t, internal, http.MethodPut, internalPath, "", "", "appeals", 403)
 	expectStatus(t, internal, http.MethodPut, internalPath, "", "", "access-bootstrap", 204)
+	expectStatus(t, internal, http.MethodPost, "/internal/v1/authorize", "{}", "", "access-bootstrap", 403)
 	expectStatus(t, public, http.MethodPut, internalPath, "", "admin", "", 404)
 	rolePath := prefix + "/committee/member/roles/judge"
 	expectStatus(t, public, http.MethodPut, rolePath, "", "", "", 401)

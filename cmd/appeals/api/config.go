@@ -25,17 +25,50 @@ func (w windows) Open(_ context.Context, tournament, game string, now time.Time)
 	return !now.Before(bounds[0]) && now.Before(bounds[1]), nil
 }
 
-type accessGate struct{ *accessclient.Client }
+type accessGate struct {
+	authorization *accessclient.Client
+	identity      *identity.Verifier
+	transport     *http.Client
+}
+
+func loadAccessGate() (*accessGate, error) {
+	endpoint, issuer, audience, jwks := os.Getenv("ACCESS_INTERNAL_URL"), os.Getenv("AUTH_ISSUER"), os.Getenv("AUTH_AUDIENCE"), os.Getenv("AUTH_JWKS_URL")
+	if endpoint == "" && issuer == "" && audience == "" && jwks == "" {
+		return nil, nil
+	}
+	verifier, err := identity.NewVerifier(os.Getenv("APP_ENV"), issuer, audience, jwks)
+	if err != nil {
+		return nil, err
+	}
+	client, err := servicehttp.TLSClient(os.Getenv("APPEALS_TLS_CERT_FILE"), os.Getenv("APPEALS_TLS_KEY_FILE"), os.Getenv("SERVICE_CA_FILE"))
+	if err != nil {
+		return nil, err
+	}
+	gate, err := accessclient.New(client, endpoint)
+	if err != nil {
+		client.CloseIdleConnections()
+		return nil, err
+	}
+	return &accessGate{authorization: gate, identity: verifier, transport: client}, nil
+}
+
+func (g *accessGate) Close() { g.transport.CloseIdleConnections() }
 
 func (g accessGate) Authorize(ctx context.Context, bearer, action string, scope appeals.Scope) (string, error) {
-	actor, err := g.Client.Authorize(ctx, bearer, action, scope.TournamentID, scope.TeamParticipationID)
+	actor, err := g.identity.Subject(ctx, bearer)
+	if err == nil {
+		err = g.authorization.Authorize(ctx, actor, action, scope.TournamentID, scope.TeamParticipationID)
+	}
 	switch {
 	case errors.Is(err, identity.ErrInvalid):
 		return "", httpapi.ErrUnauthenticated
 	case errors.Is(err, accessclient.ErrDenied):
 		return "", httpapi.ErrForbidden
 	default:
-		return actor, err
+		if err != nil {
+			return "", err
+		}
+		return actor, nil
 	}
 }
 
@@ -75,7 +108,7 @@ func setupAppeals(ctx context.Context, mux *http.ServeMux) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	access, err := accessclient.FromEnvironment("APPEALS")
+	access, err := loadAccessGate()
 	if err != nil {
 		return nil, err
 	}
@@ -96,14 +129,18 @@ func setupAppeals(ctx context.Context, mux *http.ServeMux) (func(), error) {
 	if access != nil {
 		client, err := servicehttp.TLSClient(os.Getenv("APPEALS_TLS_CERT_FILE"), os.Getenv("APPEALS_TLS_KEY_FILE"), os.Getenv("SERVICE_CA_FILE"))
 		if err == nil {
-			api.Intake.Versions, err = answersclient.New(client, os.Getenv("ANSWERS_INTERNAL_URL"))
+			var references *answersclient.Client
+			references, err = answersclient.New(client, os.Getenv("ANSWERS_INTERNAL_URL"))
+			if err == nil {
+				api.Intake.Versions, api.ChangeTasks, api.Targets = references, references, store
+			}
 		}
 		if err != nil {
 			access.Close()
 			pool.Close()
 			return nil, err
 		}
-		api.Gate = accessGate{access}
+		api.Gate = access
 		closeResources = func() { client.CloseIdleConnections(); access.Close(); pool.Close() }
 	}
 	api.Register(mux)

@@ -45,10 +45,15 @@ func (p *Postgres) update(ctx context.Context, tournamentID string, mutate func(
 		if err := mutate(tournament); err != nil {
 			return err
 		}
-		if err := storeTournament(ctx, tx, tournament); err != nil {
-			return err
+		if tournament.changed {
+			if err := storeTournament(ctx, tx, tournament); err != nil {
+				return err
+			}
 		}
 		if audit != nil {
+			if !tournament.changed {
+				audit.Result = "no_change"
+			}
 			return insertAudit(ctx, tx, tournamentID, *audit)
 		}
 		return nil
@@ -65,17 +70,17 @@ func loadTournament(ctx context.Context, db queryer, id string) (*Tournament, er
 		return nil, err
 	}
 	rows, err := db.Query(ctx, `
-		SELECT false, user_id, role FROM app.committee_role WHERE tournament_id=$1
+		SELECT user_id, role, NULL::text AS participation_id FROM app.committee_role WHERE tournament_id=$1
 		UNION ALL
-		SELECT true, user_id, participation_id FROM app.team_leader WHERE tournament_id=$1`, id)
+		SELECT user_id, NULL::text AS role, participation_id FROM app.team_leader WHERE tournament_id=$1`, id)
 	if err != nil {
 		return nil, fmt.Errorf("read tournament permissions: %w", err)
 	}
-	var isLeader bool
-	var userID, value string
-	_, err = pgx.ForEachRow(rows, []any{&isLeader, &userID, &value}, func() error {
-		if isLeader {
-			tournament.leaders[value] = userID
+	var userID string
+	var role, participationID *string
+	_, err = pgx.ForEachRow(rows, []any{&userID, &role, &participationID}, func() error {
+		if participationID != nil {
+			tournament.leaders[*participationID] = userID
 			return nil
 		}
 		roles := tournament.members[userID]
@@ -83,7 +88,7 @@ func loadTournament(ctx context.Context, db queryer, id string) (*Tournament, er
 			roles = make(map[Role]struct{})
 			tournament.members[userID] = roles
 		}
-		roles[Role(value)] = struct{}{}
+		roles[Role(*role)] = struct{}{}
 		return nil
 	})
 	return tournament, err

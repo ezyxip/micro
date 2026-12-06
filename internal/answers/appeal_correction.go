@@ -56,7 +56,7 @@ func (cmd *AppealCorrection) normalize(id string) error {
 			(!p.Verdict.Present && !p.Score.Present && !p.Comment.Present) {
 			return invalidPatch()
 		}
-		if p.Verdict.Present && (p.Verdict.Null || !slices.Contains([]string{"correct", "incorrect", "partial"}, p.Verdict.Value)) {
+		if p.Verdict.Present && (p.Verdict.Null || !validVerdict(p.Verdict.Value)) {
 			return invalidPatch()
 		}
 		if p.Score.Present && (p.Score.Value < 0 || math.IsNaN(p.Score.Value) || math.IsInf(p.Score.Value, 0)) {
@@ -121,4 +121,41 @@ func sameScore(a, b *float64) bool {
 		return a == nil && b == nil
 	}
 	return *a == *b
+}
+
+// The hash format preserves the field order and names of stored v1 hashes.
+type fingerprintField[T any] struct {
+	Present bool `json:"Present"`
+	Null    bool `json:"Null"`
+	Value   T    `json:"Value"`
+}
+
+func correctionFingerprint(cmd AppealCorrection) ([]byte, error) {
+	type patchV1 struct {
+		TaskCode string                    `json:"taskCode"`
+		Verdict  fingerprintField[string]  `json:"verdict"`
+		Score    fingerprintField[float64] `json:"score"`
+		Comment  fingerprintField[string]  `json:"comment"`
+	}
+	type decisionV1 struct {
+		ActorID   string    `json:"actorId"`
+		DecidedAt time.Time `json:"decidedAt"`
+		Changes   []patchV1 `json:"changes"`
+	}
+	payload := struct {
+		TournamentID        string     `json:"tournamentId"`
+		TeamParticipationID string     `json:"teamParticipationId"`
+		ContestedVersionID  string     `json:"contestedCheckVersionId"`
+		Decision            decisionV1 `json:"decision"`
+	}{cmd.TournamentID, cmd.TeamParticipationID, cmd.ContestedVersionID,
+		decisionV1{cmd.Decision.ActorID, cmd.Decision.DecidedAt, make([]patchV1, 0, len(cmd.Decision.Changes))}}
+	for _, patch := range cmd.Decision.Changes {
+		payload.Decision.Changes = append(payload.Decision.Changes, patchV1{
+			patch.TaskCode,
+			fingerprintField[string]{patch.Verdict.Present, patch.Verdict.Null, patch.Verdict.Value},
+			fingerprintField[float64]{patch.Score.Present, patch.Score.Null, patch.Score.Value},
+			fingerprintField[string]{patch.Comment.Present, patch.Comment.Null, patch.Comment.Value},
+		})
+	}
+	return json.Marshal(payload)
 }

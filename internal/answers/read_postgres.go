@@ -14,6 +14,7 @@ type QueueItem struct {
 	AcceptedAt time.Time `json:"acceptedAt"`
 }
 
+// Queue returns an empty page for a missing cursor or one outside the requested game.
 func (p *Postgres) Queue(ctx context.Context, tournamentID, gameID, after string) ([]QueueItem, error) {
 	rows, err := p.pool.Query(ctx, `SELECT s.tournament_id,s.game_id,s.team_participation_id,s.id,s.accepted_at
 		FROM app.answer_sheets s WHERE s.tournament_id=$1 AND s.game_id=$2
@@ -62,17 +63,19 @@ func (p *Postgres) History(ctx context.Context, scope GameScope, sheetID string,
 
 type CheckRef struct {
 	GameScope
-	SheetID string `json:"answerSheetId"`
-	ID      string `json:"checkVersionId"`
+	SheetID   string   `json:"answerSheetId"`
+	ID        string   `json:"checkVersionId"`
+	TaskCodes []string `json:"taskCodes"`
 }
 
 func (p *Postgres) CheckReference(ctx context.Context, tournamentID, participationID, versionID string) (CheckRef, error) {
 	var ref CheckRef
-	err := p.pool.QueryRow(ctx, `SELECT s.tournament_id,s.game_id,s.team_participation_id,s.id,v.id
+	err := p.pool.QueryRow(ctx, `SELECT s.tournament_id,s.game_id,s.team_participation_id,s.id,v.id,
+        ARRAY(SELECT item->>'taskCode' FROM jsonb_array_elements(v.findings) item)
 		FROM app.check_versions v JOIN app.answer_sheets s ON s.id=v.answer_sheet_id
 		WHERE s.tournament_id=$1 AND s.team_participation_id=$2 AND v.id=$3`,
 		tournamentID, participationID, versionID).
-		Scan(&ref.TournamentID, &ref.GameID, &ref.TeamParticipationID, &ref.SheetID, &ref.ID)
+		Scan(&ref.TournamentID, &ref.GameID, &ref.TeamParticipationID, &ref.SheetID, &ref.ID, &ref.TaskCodes)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return CheckRef{}, ErrNotFound
 	}

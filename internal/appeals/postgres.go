@@ -3,7 +3,9 @@ package appeals
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -22,41 +24,51 @@ func appealTargets(appeal *Appeal) []any {
 		&appeal.ContestedVersionID, &appeal.Reason, &appeal.SubmittedBy, &appeal.SubmittedAt, &appeal.Status}
 }
 
+type rowReader interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+func replayAppeal(ctx context.Context, db rowReader, tournamentID, key string, hash [32]byte) (Appeal, bool, error) {
+	var result Appeal
+	var priorHash []byte
+	err := db.QueryRow(ctx, "SELECT "+appealColumns+",fingerprint FROM app.appeals WHERE tournament_id=$1 AND idempotency_key=$2",
+		tournamentID, key).Scan(append(appealTargets(&result), &priorHash)...)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Appeal{}, false, nil
+	}
+	if err != nil {
+		return Appeal{}, false, fmt.Errorf("read appeal by idempotency key: %w", err)
+	}
+	if !bytes.Equal(hash[:], priorHash) {
+		return Appeal{}, false, ErrIdempotency
+	}
+	result.SubmittedAt = result.SubmittedAt.UTC()
+	return result, true, nil
+}
+
 func (p *Postgres) Submit(ctx context.Context, candidate Appeal, key string, hash [32]byte,
 	resolve func(context.Context) (string, error)) (Appeal, bool, error) {
-	result, replay := candidate, false
+	if replay, found, err := replayAppeal(ctx, p.pool, candidate.TournamentID, key, hash); found || err != nil {
+		return replay, found, err
+	}
+	game, resolveErr := resolve(ctx)
+	var result Appeal
+	var replay bool
 	err := pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(json_build_array($1::text,$2::text)::text,0))`,
 			candidate.TournamentID, key); err != nil {
+			return fmt.Errorf("lock appeal idempotency key: %w", err)
+		}
+		prior, found, err := replayAppeal(ctx, tx, candidate.TournamentID, key, hash)
+		if err != nil {
 			return err
 		}
-		var priorHash []byte
-		err := tx.QueryRow(ctx, "SELECT "+appealColumns+",fingerprint FROM app.appeals WHERE tournament_id=$1 AND idempotency_key=$2",
-			candidate.TournamentID, key).Scan(append(appealTargets(&result), &priorHash)...)
-		if err == nil {
-			if !bytes.Equal(hash[:], priorHash) {
-				return ErrIdempotency
-			}
-			result.SubmittedAt = result.SubmittedAt.UTC()
-			replay = true
+		if found {
+			result, replay = prior, true
 			return nil
 		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		var exists bool
-		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM app.appeals
-			WHERE tournament_id=$1 AND team_participation_id=$2 AND contested_version_id=$3)`,
-			candidate.TournamentID, candidate.TeamParticipationID, candidate.ContestedVersionID).Scan(&exists)
-		if err != nil {
-			return err
-		}
-		if exists {
-			return ErrDuplicate
-		}
-		game, err := resolve(ctx)
-		if err != nil {
-			return err
+		if resolveErr != nil {
+			return resolveErr
 		}
 		result = candidate
 		result.GameID = game
@@ -67,7 +79,10 @@ func (p *Postgres) Submit(ctx context.Context, candidate Appeal, key string, has
 		if violation, ok := errors.AsType[*pgconn.PgError](err); ok && violation.Code == "23505" && violation.ConstraintName == "appeal_per_version" {
 			return ErrDuplicate
 		}
-		return err
+		if err != nil {
+			return fmt.Errorf("insert appeal: %w", err)
+		}
+		return nil
 	})
 	if err != nil {
 		return Appeal{}, false, err
@@ -106,22 +121,19 @@ func (p *Postgres) Decide(ctx context.Context, tournamentID, id string, input De
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO app.appeal_decisions(appeal_id,resolution,decision,decided_at)
 			VALUES($1,$2,$3,$4)`, id, input.Status, decision, decision.DecidedAt); err != nil {
-			return err
+			return fmt.Errorf("insert commission decision: %w", err)
 		}
 		if _, err := tx.Exec(ctx, "UPDATE app.appeals SET status=$2 WHERE id=$1", id, input.Status); err != nil {
-			return err
+			return fmt.Errorf("update appeal status: %w", err)
 		}
 		if input.Status == Upheld {
-			// The delivery key is the outbox primary key. The body follows ADR 0006.
-			payload := struct {
-				Scope
-				ContestedVersionID string   `json:"contestedCheckVersionId"`
-				Decision           Decision `json:"decision"`
-			}{current.Scope, current.ContestedVersionID, decision}
-			payload.Decision.Reason = ""
+			payload, err := marshalCorrectionV1(*current, decision)
+			if err != nil {
+				return err
+			}
 			if _, err := tx.Exec(ctx, `INSERT INTO app.correction_outbox(appeal_id,payload,available_at)
 				VALUES($1,$2,$3)`, id, payload, decision.DecidedAt); err != nil {
-				return err
+				return fmt.Errorf("enqueue correction: %w", err)
 			}
 		}
 		current.Status = input.Status
@@ -133,4 +145,48 @@ func (p *Postgres) Decide(ctx context.Context, tournamentID, id string, input De
 		return Resolution{}, err
 	}
 	return result, nil
+}
+
+var ErrCorrectionTooLarge = errors.New("correction command exceeds size limit")
+
+func marshalCorrectionV1(appeal Appeal, d Decision) ([]byte, error) {
+	type patchV1 struct {
+		TaskCode string         `json:"taskCode"`
+		Verdict  Patch[string]  `json:"verdict,omitzero"`
+		Score    Patch[float64] `json:"score,omitzero"`
+		Comment  Patch[string]  `json:"comment,omitzero"`
+	}
+	type decisionV1 struct {
+		ActorID   string    `json:"actorId"`
+		DecidedAt time.Time `json:"decidedAt"`
+		Changes   []patchV1 `json:"changes"`
+	}
+	payload := struct {
+		TournamentID        string     `json:"tournamentId"`
+		TeamParticipationID string     `json:"teamParticipationId"`
+		ContestedVersionID  string     `json:"contestedCheckVersionId"`
+		Decision            decisionV1 `json:"decision"`
+	}{appeal.TournamentID, appeal.TeamParticipationID, appeal.ContestedVersionID,
+		decisionV1{d.ActorID, d.DecidedAt, make([]patchV1, 0, len(d.Changes))}}
+	for _, patch := range d.Changes {
+		payload.Decision.Changes = append(payload.Decision.Changes, patchV1(patch))
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("encode correction v1: %w", err)
+	}
+	const correctionLimit = 1 << 20
+	if len(data) > correctionLimit {
+		return nil, ErrCorrectionTooLarge
+	}
+	return data, nil
+}
+
+func (p *Postgres) DecisionTarget(ctx context.Context, tournament, id string) (Appeal, error) {
+	var appeal Appeal
+	err := p.pool.QueryRow(ctx, "SELECT "+appealColumns+" FROM app.appeals WHERE tournament_id=$1 AND id=$2", tournament, id).Scan(appealTargets(&appeal)...)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Appeal{}, ErrNotFound
+	}
+	return appeal, err
 }
