@@ -16,6 +16,7 @@ import (
 
 type Repository interface {
 	Read(context.Context, string) (*access.Tournament, error)
+	Update(context.Context, string, func(*access.Tournament) error) error
 }
 
 type Identity interface {
@@ -33,6 +34,7 @@ func New(repository Repository, verifier Identity) *API {
 
 func (api *API) RegisterInternal(mux *http.ServeMux) {
 	mux.HandleFunc("POST /internal/v1/authorize", api.authorize)
+	mux.HandleFunc("PUT /internal/v1/tournaments/{tournament}/administrators/{user}", api.bootstrapAdministrator)
 }
 
 type authorizationRequest struct {

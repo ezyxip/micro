@@ -31,6 +31,9 @@ func run() error {
 		return fmt.Errorf("access configuration: %w", err)
 	}
 	defer closeDB()
+	if api != nil {
+		api.RegisterPublic(mux)
+	}
 	internal, err := internalServer(api)
 	if err != nil {
 		return fmt.Errorf("internal listener configuration: %w", err)
