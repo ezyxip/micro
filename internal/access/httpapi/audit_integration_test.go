@@ -19,6 +19,7 @@ func TestTechnicalAudit(t *testing.T) {
 	prefix := "/v1/tournaments/" + id
 	expectStatus(t, private, http.MethodPut, "/internal/v1/tournaments/"+id+"/administrators/admin", "", "", "access-bootstrap", 204)
 	expectStatus(t, public, http.MethodPut, prefix+"/committee/member/roles/judge", "", "admin", "", 204)
+	expectStatus(t, public, http.MethodPut, prefix+"/committee/member/roles/judge", "", "admin", "", 204)
 	denied := `{"subject":"other","action":"scan:read","tournamentId":"` + id + `","resource":{"kind":"tournament"}}`
 	expectStatus(t, private, http.MethodPost, "/internal/v1/authorize", denied, "", "answers", 200)
 	expectStatus(t, public, http.MethodGet, prefix+"/audit", "", "other", "", 403)
@@ -30,10 +31,13 @@ func TestTechnicalAudit(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Entries) != 3 {
-		t.Fatalf("expected three entries, got %+v", result.Entries)
+	if len(result.Entries) != 4 {
+		t.Fatalf("expected four entries, got %+v", result.Entries)
 	}
-	latest, grant := result.Entries[0], result.Entries[1]
+	latest, repeated, grant := result.Entries[0], result.Entries[1], result.Entries[2]
+	if repeated.Result != "no_change" || repeated.ActorID != "admin" || repeated.Role != access.Judge {
+		t.Fatalf("unexpected repeated grant: %+v", repeated)
+	}
 	if latest.TournamentID != id || latest.ActorID != "other" || latest.Result != "denied" ||
 		latest.Action != "scan:read" || latest.Reason != "missing_permission" || latest.OccurredAt.IsZero() ||
 		grant.ActorID != "admin" || grant.Result != "success" || grant.ObjectID != "member" || grant.Role != access.Judge {
