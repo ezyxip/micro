@@ -16,7 +16,11 @@ type View struct {
 func (p *Postgres) List(ctx context.Context, scope Scope, status Status, after string) ([]Appeal, error) {
 	rows, err := p.pool.Query(ctx, "SELECT "+appealColumns+` FROM app.appeals
 		WHERE tournament_id=$1 AND ($2='' OR team_participation_id=$2)
-		AND ($3='' OR status=$3) AND id>$4 ORDER BY id LIMIT 50`,
+		AND ($3='' OR status=$3)
+        AND ($4='' OR (submitted_at,id) > (
+            SELECT submitted_at,id FROM app.appeals WHERE id=$4 AND tournament_id=$1 AND ($2='' OR team_participation_id=$2)
+        ))
+        ORDER BY submitted_at,id LIMIT 50`,
 		scope.TournamentID, scope.TeamParticipationID, status, after)
 	if err != nil {
 		return nil, err

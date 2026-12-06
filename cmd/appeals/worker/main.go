@@ -6,7 +6,9 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -33,12 +35,21 @@ func run(ctx context.Context) error {
 		return errors.New("invalid worker database settings")
 	}
 	defer pool.Close()
+	repository := appeals.NewPostgres(pool)
+	if len(os.Args) > 1 {
+		if len(os.Args) != 5 || os.Args[1] != "retry" {
+			return errors.New("usage: worker retry <appealId> <operatorId> <reason>")
+		}
+		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		return repository.RetryCorrection(ctx, os.Args[2], os.Args[3], strings.TrimSpace(os.Args[4]))
+	}
 	client, err := servicehttp.TLSClient(os.Getenv("APPEALS_TLS_CERT_FILE"), os.Getenv("APPEALS_TLS_KEY_FILE"), os.Getenv("SERVICE_CA_FILE"))
 	if err != nil {
 		return err
 	}
 	defer client.CloseIdleConnections()
-	worker, err := appeals.NewWorker(appeals.NewPostgres(pool), client, os.Getenv("ANSWERS_INTERNAL_URL"))
+	worker, err := appeals.NewWorker(repository, client, os.Getenv("ANSWERS_INTERNAL_URL"))
 	if err != nil {
 		return err
 	}

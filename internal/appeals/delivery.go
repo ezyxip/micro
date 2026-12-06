@@ -6,14 +6,15 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"io"
+	"fmt"
 	randv2 "math/rand/v2"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/ezyxip/micro/internal/servicehttp"
 )
 
 type delivery struct {
@@ -29,12 +30,11 @@ type Worker struct {
 }
 
 func NewWorker(store *Postgres, client *http.Client, endpoint string) (*Worker, error) {
-	u, err := url.Parse(endpoint)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
-		(u.Path != "" && u.Path != "/") {
-		return nil, errors.New("invalid answers delivery endpoint")
+	base, err := servicehttp.InternalEndpoint(endpoint)
+	if err != nil {
+		return nil, err
 	}
-	return &Worker{store: store, client: client, base: strings.TrimRight(endpoint, "/")}, nil
+	return &Worker{store: store, client: client, base: base}, nil
 }
 
 // Run stops as soon as the process context is cancelled. An interrupted lease expires.
@@ -61,39 +61,55 @@ func (w *Worker) Run(ctx context.Context) error {
 func (w *Worker) step(ctx context.Context) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	job := delivery{owner: rand.Text()}
-	err := w.store.pool.QueryRow(ctx, `WITH next AS (
-			SELECT appeal_id FROM app.correction_outbox WHERE status='pending'
-			AND available_at<=clock_timestamp() AND (leased_until IS NULL OR leased_until<=clock_timestamp())
-			ORDER BY available_at,appeal_id LIMIT 1 FOR UPDATE SKIP LOCKED
-		) UPDATE app.correction_outbox o SET lease_owner=$1, leased_until=clock_timestamp()+interval '10 seconds'
-		FROM next WHERE o.appeal_id=next.appeal_id RETURNING o.appeal_id,o.payload,o.attempts`, job.owner).
-		Scan(&job.id, &job.body, &job.attempts)
+	job, err := w.store.claimDelivery(ctx)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	delivered, retry, code := w.send(ctx, job)
+	result := w.send(ctx, job)
 	if ctx.Err() != nil {
 		return true, ctx.Err()
 	}
+	return true, w.store.finishDelivery(ctx, job, result)
+}
 
+func (p *Postgres) claimDelivery(ctx context.Context) (delivery, error) {
+	job := delivery{owner: rand.Text()}
+	err := p.pool.QueryRow(ctx, `WITH next AS (
+			SELECT appeal_id FROM app.correction_outbox WHERE status='pending'
+			AND available_at<=clock_timestamp() AND (leased_until IS NULL OR leased_until<=clock_timestamp())
+			ORDER BY available_at,appeal_id LIMIT 1 FOR UPDATE SKIP LOCKED
+		) UPDATE app.correction_outbox o SET lease_owner=$1, leased_until=clock_timestamp()+interval '10 seconds'
+		FROM next WHERE o.appeal_id=next.appeal_id RETURNING o.appeal_id,o.payload,o.attempts`, job.owner).
+		Scan(&job.id, &job.body, &job.attempts)
+	return job, err
+}
+
+type deliveryResult struct {
+	delivered bool
+	retry     bool
+	code      string
+}
+
+func (p *Postgres) finishDelivery(ctx context.Context, job delivery, result deliveryResult) error {
 	status := "failed"
 	var delay int
 	switch {
-	case delivered:
+	case result.delivered:
 		status = "delivered"
-	case retry && job.attempts+1 < 10:
+	case result.retry && job.attempts+1 < 10:
 		status = "pending"
 		delay = retryDelay(job.attempts)
 	}
-	_, err = w.store.pool.Exec(ctx, `UPDATE app.correction_outbox
-		SET status=$3,attempts=attempts+1,last_error=nullif($4,''),
-			available_at=clock_timestamp()+$5::integer*interval '1 second',leased_until=NULL,lease_owner=NULL
-		WHERE appeal_id=$1 AND lease_owner=$2`, job.id, job.owner, status, code, delay)
-	return true, err
+	// A worker can finish only its live lease. Expiration leaves the job eligible for another worker.
+	_, err := p.pool.Exec(ctx, `UPDATE app.correction_outbox
+        SET status=$3,attempts=attempts+1,last_error=nullif($4,''),
+        available_at=clock_timestamp()+$5::integer*interval '1 second',leased_until=NULL,lease_owner=NULL
+        WHERE appeal_id=$1 AND lease_owner=$2 AND leased_until>clock_timestamp()`,
+		job.id, job.owner, status, result.code, delay)
+	return err
 }
 
 func retryDelay(failures int) int {
@@ -101,33 +117,68 @@ func retryDelay(failures int) int {
 	return min(60, base+randv2.IntN(base/4+1))
 }
 
-func (w *Worker) send(ctx context.Context, job delivery) (delivered, retry bool, code string) {
+func (w *Worker) send(ctx context.Context, job delivery) deliveryResult {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, w.base+"/internal/v1/appeal-corrections/"+url.PathEscape(job.id), bytes.NewReader(job.body))
+	// JSONB rewrites whitespace. Compact the stored v1 envelope before replay.
+	var payload bytes.Buffer
+	if err := json.Compact(&payload, job.body); err != nil {
+		return deliveryResult{code: "invalid_payload"}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, w.base+"/internal/v1/appeal-corrections/"+url.PathEscape(job.id), &payload)
 	if err != nil {
-		return false, false, "invalid_request"
+		return deliveryResult{code: "invalid_request"}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := w.client.Do(req)
 	if err != nil {
-		return false, true, "transport"
+		return deliveryResult{retry: true, code: "transport"}
 	}
 	defer func() { _ = resp.Body.Close() }()
-	switch {
-	case resp.StatusCode == 200:
+	if resp.StatusCode == http.StatusOK {
 		var result struct {
-			AppealID       string
-			CheckVersionID string
+			AppealID       string `json:"appealId"`
+			CheckVersionID string `json:"checkVersionId"`
 		}
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 16384)).Decode(&result); err != nil ||
-			result.AppealID != job.id || !ValidID(result.CheckVersionID) {
-			return false, true, "invalid_response"
+		if err := servicehttp.ReadJSON(resp.Body, &result, 16<<10); err != nil || result.AppealID != job.id || !ValidID(result.CheckVersionID) {
+			return deliveryResult{retry: true, code: "invalid_response"}
 		}
-		return true, false, ""
-	case resp.StatusCode == 429 || resp.StatusCode >= 500:
-		return false, true, "temporary_response"
-	default:
-		return false, false, "permanent_response"
+		return deliveryResult{delivered: true}
 	}
+	code := fmt.Sprintf("http_%d", resp.StatusCode)
+	if resp.StatusCode == http.StatusConflict {
+		var problem struct {
+			Code string `json:"code"`
+		}
+		if err := servicehttp.ReadJSON(resp.Body, &problem, 16<<10); err == nil {
+			switch problem.Code {
+			case "check_conflict", "idempotency_conflict":
+				code += ":" + problem.Code
+			}
+		}
+	}
+	return deliveryResult{retry: resp.StatusCode == 429 || resp.StatusCode >= 500, code: code}
+}
+
+// RetryCorrection requeues a failed command with an audit entry and its original key.
+func (p *Postgres) RetryCorrection(ctx context.Context, id, operator, reason string) error {
+	if !ValidID(id) || !ValidID(operator) || reason == "" || len(reason) > 1024 {
+		return ErrInvalid
+	}
+	tag, err := p.pool.Exec(ctx, `WITH previous AS (
+        SELECT appeal_id,last_error FROM app.correction_outbox WHERE appeal_id=$1 AND status='failed' FOR UPDATE
+    ), requeued AS (
+        UPDATE app.correction_outbox o SET status='pending',attempts=0,available_at=clock_timestamp(),
+        leased_until=NULL,lease_owner=NULL,last_error=NULL FROM previous p WHERE o.appeal_id=p.appeal_id
+        RETURNING o.appeal_id,p.last_error
+    )
+    INSERT INTO app.correction_retry_audit(appeal_id,operator_id,reason,prior_error)
+    SELECT appeal_id,$2,$3,last_error FROM requeued`, id, operator, reason)
+	if err != nil {
+		return fmt.Errorf("requeue failed correction: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrNotFound
+	}
+	return nil
 }
