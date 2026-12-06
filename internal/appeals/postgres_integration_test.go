@@ -100,4 +100,20 @@ func TestPostgresAppealLifecycle(t *testing.T) {
 	if err != nil || count != 0 {
 		t.Fatalf("rejection created outbox record: %d %v", count, err)
 	}
+
+	earlier, later := reject.ID, uphold.ID
+	if earlier < later {
+		earlier, later = later, earlier
+	}
+	if _, err := pool.Exec(ctx, "UPDATE app.appeals SET submitted_at=$2 WHERE id=$1", earlier, now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	items, err := store.List(ctx, submission.Scope, "", "")
+	if err != nil || len(items) != 2 || items[0].ID != earlier || items[1].ID != later {
+		t.Fatalf("submission order: %+v %v", items, err)
+	}
+	items, err = store.List(ctx, submission.Scope, "", earlier)
+	if err != nil || len(items) != 1 || items[0].ID != later {
+		t.Fatalf("cursor page: %+v %v", items, err)
+	}
 }
