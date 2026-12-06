@@ -79,7 +79,7 @@ type Intake struct {
 }
 
 func (service Intake) Submit(ctx context.Context, input IntakeInput, actorID, key string, now time.Time) (IntakeResult, error) {
-	if fields := intakeErrors(input, actorID, key); len(fields) > 0 {
+	if fields := IntakeErrors(input, actorID, key); len(fields) > 0 {
 		return IntakeResult{}, &ValidationError{Fields: fields}
 	}
 
@@ -109,7 +109,8 @@ func (service Intake) Submit(ctx context.Context, input IntakeInput, actorID, ke
 	})
 }
 
-func intakeErrors(input IntakeInput, actorID, key string) []FieldError {
+// IntakeErrors supplies field validation to callers that also validate transport presence.
+func IntakeErrors(input IntakeInput, actorID, key string) []FieldError {
 	var fields []FieldError
 	for _, field := range []struct{ name, value string }{
 		{"tournamentId", input.TournamentID}, {"gameId", input.GameID}, {"teamParticipationId", input.TeamParticipationID},

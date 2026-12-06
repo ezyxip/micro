@@ -19,6 +19,12 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	closeDB, err := registerAnswers(ctx, mux)
+	if err != nil {
+		slog.Error("answers configuration failed", "error", err)
+		os.Exit(1)
+	}
+	defer closeDB()
 	addr := os.Getenv("HTTP_ADDR")
 	if addr == "" {
 		addr = ":8080"
