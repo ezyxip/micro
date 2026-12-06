@@ -4,7 +4,7 @@
 
 Текущий объём разделён на три сервиса, `answers`, `appeals` и `access`
 
-Пока каждый предоставляет только HTTP healthcheck, доменная функциональность и межсервисное взаимодействие ещё не реализованы
+`access` управляет оргкомитетом и правами, `answers` принимает листы и сканы и хранит версии проверки, `appeals` принимает апелляции. Воркер `appeals` доставляет удовлетворённые решения в `answers`. Интеграция с расчётом баллов оставлена будущему сервису.
 
 ## Документация
 
@@ -39,7 +39,7 @@ Go версии из `go.mod`, Git и Make
 | `make vet` | Стандартный статический анализ |
 | `make lint` | Дополнительный статический анализ |
 | `make test` | Тесты без кэша с детектором гонок |
-| `make integration-test` | Проверка БД, приватного S3 и HTTP трёх сервисов |
+| `make integration-test` | PostgreSQL, приватное S3, JWT, mTLS и сквозные сценарии трёх сервисов |
 | `make build` | Проверка сборки пакетов без выпуска бинарников |
 | `make vuln` | Проверка известных уязвимостей |
 
@@ -68,6 +68,17 @@ Go версии из `go.mod`, Git и Make
 - `make reset` удаляет локальные тома, команда намеренно разрушительная
 - `ANSWERS_PORT=9080 APPEALS_PORT=9081 ACCESS_PORT=9082 make dev` меняет локальные порты
 
+Для `make integration-test` нужны Go, Docker Compose и curl с SigV4. Скрипт создаёт отдельный проект, временные сертификаты и JWKS. Сначала выполняются тесты репозиториев и API с отключённым воркером. Затем запускается воркер и проверяются удовлетворение, отклонение и повтор доставки. Тестовые записи удаляются через `t.Cleanup`, а скрипт удаляет проект с томами и генерацию ключей.
+
+### Конфигурация межсервисного запуска
+
+Каждому сервису нужен отдельный каталог сертификатов, содержащий `ca.pem`, `cert.pem` и `key.pem`. В Compose каталоги передаются через `ACCESS_CONFIG_DIR`, `ANSWERS_CONFIG_DIR`, `APPEALS_CONFIG_DIR`. Ключ должен быть доступен читающему процессу контейнера. Сертификаты именуются по сервису, у `access` и `answers` имя также соответствует DNS внутреннего URL.
+
+- `APP_ENV`, `AUTH_ISSUER`, `AUTH_JWKS_URL` и `ACCESS_AUTH_AUDIENCE`, `ANSWERS_AUTH_AUDIENCE`, `APPEALS_AUTH_AUDIENCE` задают проверку JWT. Режимы stage и production требуют HTTPS JWKS. Тестовый JWKS-файл разрешён только в development/test.
+- В локальном Compose внутренние слушатели и клиенты включаются через `ACCESS_INTERNAL_ADDR=:8443`, `ANSWERS_INTERNAL_ADDR=:8443`, `ACCESS_INTERNAL_URL=https://access:8443`, `ANSWERS_INTERNAL_URL=https://answers:8443`. Профиль `integrated` запускает воркер. Внутренние порты локального и release-стендов остаются внутри сети.
+- `ANSWERS_RULES_FILE` и `APPEALS_RULES_FILE` задают пути к файлам внутри контейнера. Формат окон и допуск описаны в ADR 0006. В release используются `rules.json` из соответствующего каталога. `S3_ENDPOINT`, `S3_BUCKET`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` настраивают приватный бакет.
+- Техническое назначение первого администратора требует сертификат `access-bootstrap` и обращение к закрытому API по ADR 0006.
+
 ## Развёртывание
 
 CI публикует проверенные образы `ghcr.io/ezyxip/micro-<service>:<commit-sha>`, digest каждого доступен в итогах job
@@ -75,6 +86,8 @@ CI публикует проверенные образы `ghcr.io/ezyxip/micro-
 В GitHub создать environments `stage` и `production`, в каждом настроить секреты из ADR 0002
 
 На отдельных серверах установить Docker с Compose, настроить SSH, вход в GHCR с правом чтения приватных пакетов и reverse proxy с TLS
+
+Перед запуском подготовьте на сервере `runtime.env` с перечисленными настройками release, `ANSWERS_DATABASE_URL`, `APPEALS_DATABASE_URL` и `ACCESS_DATABASE_URL`. Ограничьте доступ к файлу и отдельным каталогам сертификатов. Workflow применяет миграции из целевых образов до запуска API и воркера.
 
 Вручную запустить workflow Deploy для stage с тремя digest вида `sha256:...`, проверить stage, затем запустить для production с тем же набором
 
