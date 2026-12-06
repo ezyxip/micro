@@ -44,7 +44,8 @@ func (t *Tournament) AssignRole(actor Actor, userID string, role Role) error {
 	if !validID(userID) || !knownRole(role) {
 		return ErrInvalidInput
 	}
-	if !(actor.TrustedService && actor.UserID == "" && role == TournamentAdmin) && !t.canManage(actor, ManageCommittee) {
+	bootstrap := actor.TrustedService && actor.UserID == "" && role == TournamentAdmin
+	if !bootstrap && !t.canManage(actor, ManageCommittee) {
 		return ErrForbidden
 	}
 	roles := t.members[userID]
