@@ -19,7 +19,7 @@ import (
 func accessAPI(ctx context.Context) (*httpapi.API, func(), error) {
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
-		if os.Getenv("ACCESS_INTERNAL_ADDR") != "" || os.Getenv("AUTH_ISSUER") != "" {
+		if os.Getenv("ACCESS_INTERNAL_ADDR") != "" || os.Getenv("AUTH_ISSUER") != "" || os.Getenv("AUTH_AUDIENCE") != "" || os.Getenv("AUTH_JWKS_URL") != "" {
 			return nil, nil, errors.New("DATABASE_URL required for access routes")
 		}
 		return nil, func() {}, nil

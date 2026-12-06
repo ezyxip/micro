@@ -25,12 +25,22 @@ type Decisions interface {
 	Decide(context.Context, string, string, appeals.DecisionInput) (appeals.Resolution, error)
 }
 
+type DecisionTargets interface {
+	DecisionTarget(context.Context, string, string) (appeals.Appeal, error)
+}
+
+type ChangeTasks interface {
+	VerifyChangeTasks(context.Context, appeals.Scope, string, []appeals.Change) error
+}
+
 type API struct {
-	Intake    appeals.Intake
-	Decisions Decisions
-	Views     Views
-	Gate      Gate
-	Now       func() time.Time
+	Targets     DecisionTargets
+	ChangeTasks ChangeTasks
+	Intake      appeals.Intake
+	Decisions   Decisions
+	Views       Views
+	Gate        Gate
+	Now         func() time.Time
 }
 
 const path = "/v1/tournaments/{tournament}/appeals"
@@ -90,6 +100,19 @@ func (api API) decide(status appeals.Status) http.HandlerFunc {
 		}
 		if !readBody(w, r, &body) {
 			return
+		}
+		if status == appeals.Upheld && api.ChangeTasks != nil {
+			target, err := api.Targets.DecisionTarget(ctx, scope.TournamentID, id)
+			if err == nil && target.Status != appeals.Submitted {
+				err = appeals.ErrDecided
+			}
+			if err == nil {
+				err = api.ChangeTasks.VerifyChangeTasks(ctx, target.Scope, target.ContestedVersionID, body.Changes)
+			}
+			if err != nil {
+				fail(w, err)
+				return
+			}
 		}
 		result, err := api.Decisions.Decide(ctx, scope.TournamentID, id, appeals.DecisionInput{
 			Status: status, ActorID: actor, Reason: body.Reason, Changes: body.Changes, Now: api.Now(),

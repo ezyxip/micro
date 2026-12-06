@@ -181,3 +181,12 @@ func marshalCorrectionV1(appeal Appeal, d Decision) ([]byte, error) {
 	}
 	return data, nil
 }
+
+func (p *Postgres) DecisionTarget(ctx context.Context, tournament, id string) (Appeal, error) {
+	var appeal Appeal
+	err := p.pool.QueryRow(ctx, "SELECT "+appealColumns+" FROM app.appeals WHERE tournament_id=$1 AND id=$2", tournament, id).Scan(appealTargets(&appeal)...)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Appeal{}, ErrNotFound
+	}
+	return appeal, err
+}
