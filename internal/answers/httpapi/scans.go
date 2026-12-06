@@ -81,36 +81,49 @@ func (api API) uploadScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a := answers.Attachment{ID: rand.Text(), SheetID: sheet, ContentType: contentType, ActorID: actor, UploadedAt: api.Now().UTC().Truncate(time.Microsecond)}
-	ready := false
+	size, err := api.persistScan(ctx, a, reader, func() error {
+		if _, err := parts.NextPart(); err != io.EOF {
+			return errors.Join(errInvalidScanParts, err)
+		}
+		return nil
+	})
+	switch {
+	case err == nil:
+		a.Size = size
+		writeJSON(w, http.StatusCreated, a)
+	case errors.Is(err, answers.ErrScanTooLarge):
+		problem(w, http.StatusRequestEntityTooLarge, "scan_too_large")
+	case errors.Is(err, errInvalidScanParts):
+		scanInputError(w, err)
+	default:
+		if _, large := errors.AsType[*http.MaxBytesError](err); large {
+			problem(w, http.StatusRequestEntityTooLarge, "scan_too_large")
+		} else {
+			fail(w, err)
+		}
+	}
+}
+
+var errInvalidScanParts = errors.New("expected exactly one scan part")
+
+func (api API) persistScan(ctx context.Context, a answers.Attachment, content io.Reader, finishInput func() error) (size int64, err error) {
+	// Cleanup checks the reservation before deleting any ready or ambiguously committed object.
 	defer func() {
-		if !ready {
+		if err != nil {
 			api.cleanupScan(ctx, a.ID)
 		}
 	}()
 	if err := api.Attachments.ReserveAttachment(ctx, a); err != nil {
-		fail(w, err)
-		return
+		return 0, err
 	}
-
-	a.Size, err = api.ScanObjects.Put(ctx, a.ID, contentType, reader)
+	size, err = api.ScanObjects.Put(ctx, a.ID, a.ContentType, content)
 	if err != nil {
-		if _, large := errors.AsType[*http.MaxBytesError](err); large || errors.Is(err, answers.ErrScanTooLarge) {
-			problem(w, 413, "scan_too_large")
-			return
-		}
-		fail(w, err)
-		return
+		return 0, err
 	}
-	if _, err := parts.NextPart(); err != io.EOF {
-		scanInputError(w, err)
-		return
+	if err := finishInput(); err != nil {
+		return 0, err
 	}
-	if err := api.Attachments.FinishAttachment(ctx, a.ID, a.Size); err != nil {
-		fail(w, err)
-		return
-	}
-	ready = true
-	writeJSON(w, 201, a)
+	return size, api.Attachments.FinishAttachment(ctx, a.ID, size)
 }
 
 func (api API) cleanupScan(ctx context.Context, id string) {
