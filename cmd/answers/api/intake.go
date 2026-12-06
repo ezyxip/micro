@@ -153,11 +153,13 @@ func setupAnswers(ctx context.Context, mux *http.ServeMux) (*http.Server, func()
 		}
 		api.Attachments, api.ScanObjects = store, storage
 	}
+	api.Ready = servicehttp.Ready(pool.Ping)
 	internal, err := internalServer(api)
 	if err != nil {
 		closeDB()
 		return nil, nil, err
 	}
+	mux.HandleFunc("GET /readyz", servicehttp.Ready(pool.Ping))
 	api.RegisterPublic(mux)
 	return internal, closeDB, nil
 }

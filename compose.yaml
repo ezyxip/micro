@@ -105,7 +105,11 @@ services:
     init: true
     read_only: true
     healthcheck:
-      disable: true
+      test: ["CMD", "worker", "ready"]
+      interval: 5s
+      timeout: 3s
+      start_period: 5s
+      retries: 10
     environment:
       DATABASE_URL: postgres://appeals:appeals-local@postgres:5432/appeals?sslmode=disable
       SERVICE_CA_FILE: /run/micro/ca.pem

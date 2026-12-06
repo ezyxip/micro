@@ -4,7 +4,7 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 # Random project names isolate concurrent runs and allow post-crash cleanup by label.
 project="micro-test-$(date +%s)-$$"
-TEST_RUNTIME_DIR=$(mktemp -d)
+TEST_RUNTIME_DIR=$(mktemp -d "${MICRO_TEST_TMPDIR:-/tmp}/micro-runtime.XXXXXXXX")
 export TEST_RUNTIME_DIR
 export TEST_IMAGE_PREFIX="${TEST_IMAGE_PREFIX:-$project}"
 compose() { docker compose -p "$project" -f deploy/compose.test.yaml "$@"; }
@@ -15,6 +15,10 @@ compose_address() {
 cleanup() {
     code=$?
     trap - EXIT
+    if [ "$code" -ne 0 ]; then
+        compose ps -a >&2 || true
+        compose logs --tail=80 >&2 || true
+    fi
     compose down --volumes --remove-orphans || code=1
     rm -rf -- "$TEST_RUNTIME_DIR" || code=1
     exit "$code"
