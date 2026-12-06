@@ -111,9 +111,7 @@ func findingErrors(answers []Answer, findings []CheckFinding) []FieldError {
 			delete(expected, finding.TaskCode)
 		}
 		seen[finding.TaskCode] = true
-		switch finding.Verdict {
-		case "correct", "incorrect", "partial":
-		default:
+		if !validVerdict(finding.Verdict) {
 			fields = append(fields, FieldError{field + ".verdict", "invalid_verdict"})
 		}
 		if score := finding.Score; score != nil && (*score < 0 || math.IsNaN(*score) || math.IsInf(*score, 0)) {
@@ -127,4 +125,13 @@ func findingErrors(answers []Answer, findings []CheckFinding) []FieldError {
 		fields = append(fields, FieldError{"findings", "missing_task"})
 	}
 	return fields
+}
+
+func validVerdict(verdict string) bool {
+    switch verdict {
+    case "correct", "incorrect", "partial":
+        return true
+    default:
+        return false
+    }
 }

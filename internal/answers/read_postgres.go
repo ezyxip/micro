@@ -14,6 +14,7 @@ type QueueItem struct {
 	AcceptedAt time.Time `json:"acceptedAt"`
 }
 
+// Queue returns an empty page for a missing cursor or one outside the requested game.
 func (p *Postgres) Queue(ctx context.Context, tournamentID, gameID, after string) ([]QueueItem, error) {
 	rows, err := p.pool.Query(ctx, `SELECT s.tournament_id,s.game_id,s.team_participation_id,s.id,s.accepted_at
 		FROM app.answer_sheets s WHERE s.tournament_id=$1 AND s.game_id=$2
