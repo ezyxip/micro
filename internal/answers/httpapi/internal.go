@@ -13,6 +13,15 @@ import (
 const referencePath = "/internal/v1/tournaments/{tournament}/team-participations/{team}/check-versions/{version}"
 
 func (api API) RegisterInternal(mux *http.ServeMux) {
+	if api.Ready != nil {
+		mux.HandleFunc("GET /internal/v1/ready", func(w http.ResponseWriter, r *http.Request) {
+			if !appealsPeer(r) {
+				problem(w, http.StatusForbidden, "forbidden")
+				return
+			}
+			api.Ready(w, r)
+		})
+	}
 	mux.HandleFunc("GET "+referencePath, api.reference)
 	mux.HandleFunc("PUT /internal/v1/appeal-corrections/{appealId}", api.applyAppeal)
 }

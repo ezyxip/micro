@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
@@ -36,7 +37,7 @@ func run(ctx context.Context) error {
 	}
 	defer pool.Close()
 	repository := appeals.NewPostgres(pool)
-	if len(os.Args) > 1 {
+	if len(os.Args) > 1 && os.Args[1] != "ready" {
 		if len(os.Args) != 5 || os.Args[1] != "retry" {
 			return errors.New("usage: worker retry <appealId> <operatorId> <reason>")
 		}
@@ -49,6 +50,35 @@ func run(ctx context.Context) error {
 		return err
 	}
 	defer client.CloseIdleConnections()
+	if len(os.Args) == 2 && os.Args[1] == "ready" {
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		if err := pool.Ping(ctx); err != nil {
+			return errors.New("worker database unreachable")
+		}
+		endpoint, err := servicehttp.InternalEndpoint(os.Getenv("ANSWERS_INTERNAL_URL"))
+		if err != nil {
+			return err
+		}
+		r, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/internal/v1/ready", nil)
+		if err != nil {
+			return err
+		}
+		response, err := client.Do(r)
+		if err != nil {
+			return errors.New("answers readiness request failed")
+		}
+		if err := response.Body.Close(); err != nil {
+			return err
+		}
+		if response.StatusCode != http.StatusOK {
+			return errors.New("answers is not ready")
+		}
+		return nil
+	}
+	if len(os.Args) > 1 {
+		return errors.New("usage: worker ready")
+	}
 	worker, err := appeals.NewWorker(repository, client, os.Getenv("ANSWERS_INTERNAL_URL"))
 	if err != nil {
 		return err

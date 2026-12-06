@@ -39,6 +39,7 @@ type API struct {
 	Corrections AppealCorrector
 	Sheets      SheetReader
 	Versions    VersionReader
+	Ready       http.HandlerFunc
 	Intake      answers.Intake
 	Reviews     Reviews
 	Attachments Attachments

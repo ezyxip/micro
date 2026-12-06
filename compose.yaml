@@ -1,3 +1,9 @@
+x-auth: &auth
+  APP_ENV: ${APP_ENV:-development}
+  AUTH_ISSUER: ${AUTH_ISSUER:-}
+  AUTH_JWKS_URL: ${AUTH_JWKS_URL:-}
+  SERVICE_CA_FILE: /run/micro/ca.pem
+
 x-scan-credentials: &scan-credentials
   AWS_ACCESS_KEY_ID: micro-scans
   AWS_SECRET_ACCESS_KEY: local-scan-storage-only
@@ -40,11 +46,20 @@ services:
   answers:
     <<: *runtime
     environment:
-      <<: *scan-credentials
+      <<: [*auth, *scan-credentials]
+      AUTH_AUDIENCE: ${ANSWERS_AUTH_AUDIENCE:-}
+      ANSWERS_TLS_CERT_FILE: /run/micro/cert.pem
+      ANSWERS_TLS_KEY_FILE: /run/micro/key.pem
+      ANSWERS_INTERNAL_ADDR: "${ANSWERS_INTERNAL_ADDR:-}"
+      ANSWERS_CLIENT_CA_FILE: /run/micro/ca.pem
+      ACCESS_INTERNAL_URL: "${ACCESS_INTERNAL_URL:-}"
+      ANSWERS_RULES_FILE: "${ANSWERS_RULES_FILE:-}"
       AWS_REGION: us-east-1
       S3_ENDPOINT: http://scan-storage:8333
       S3_BUCKET: scans
       DATABASE_URL: postgres://answers:answers-local@postgres:5432/answers?sslmode=disable
+    volumes:
+      - "${ANSWERS_CONFIG_DIR:-./deploy}:/run/micro:ro"
     build:
       context: .
       dockerfile: deploy/answers.Dockerfile
@@ -53,7 +68,16 @@ services:
   appeals:
     <<: *runtime
     environment:
+      <<: *auth
+      AUTH_AUDIENCE: ${APPEALS_AUTH_AUDIENCE:-}
+      APPEALS_TLS_CERT_FILE: /run/micro/cert.pem
+      APPEALS_TLS_KEY_FILE: /run/micro/key.pem
+      ACCESS_INTERNAL_URL: "${ACCESS_INTERNAL_URL:-}"
+      APPEALS_RULES_FILE: "${APPEALS_RULES_FILE:-}"
+      ANSWERS_INTERNAL_URL: "${ANSWERS_INTERNAL_URL:-}"
       DATABASE_URL: postgres://appeals:appeals-local@postgres:5432/appeals?sslmode=disable
+    volumes:
+      - "${APPEALS_CONFIG_DIR:-./deploy}:/run/micro:ro"
     build:
       context: .
       dockerfile: deploy/appeals.Dockerfile
@@ -62,12 +86,42 @@ services:
   access:
     <<: *runtime
     environment:
+      <<: *auth
+      AUTH_AUDIENCE: ${ACCESS_AUTH_AUDIENCE:-}
+      ACCESS_TLS_CERT_FILE: /run/micro/cert.pem
+      ACCESS_TLS_KEY_FILE: /run/micro/key.pem
+      ACCESS_INTERNAL_ADDR: "${ACCESS_INTERNAL_ADDR:-}"
+      ACCESS_CLIENT_CA_FILE: /run/micro/ca.pem
       DATABASE_URL: postgres://access:access-local@postgres:5432/access?sslmode=disable
+    volumes:
+      - "${ACCESS_CONFIG_DIR:-./deploy}:/run/micro:ro"
     build:
       context: .
       dockerfile: deploy/access.Dockerfile
     ports:
       - "127.0.0.1:${ACCESS_PORT:-8082}:8080"
+  appeals-worker:
+    command: ["worker"]
+    init: true
+    read_only: true
+    healthcheck:
+      test: ["CMD", "worker", "ready"]
+      interval: 5s
+      timeout: 3s
+      start_period: 5s
+      retries: 10
+    environment:
+      DATABASE_URL: postgres://appeals:appeals-local@postgres:5432/appeals?sslmode=disable
+      SERVICE_CA_FILE: /run/micro/ca.pem
+      APPEALS_TLS_CERT_FILE: /run/micro/cert.pem
+      APPEALS_TLS_KEY_FILE: /run/micro/key.pem
+      ANSWERS_INTERNAL_URL: https://answers:8443
+    volumes:
+      - "${APPEALS_CONFIG_DIR:-./deploy}:/run/micro:ro"
+    profiles: [integrated]
+    build:
+      context: .
+      dockerfile: deploy/appeals.Dockerfile
 
 volumes:
   postgres-data:

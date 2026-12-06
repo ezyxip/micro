@@ -143,6 +143,7 @@ func setupAppeals(ctx context.Context, mux *http.ServeMux) (func(), error) {
 		api.Gate = access
 		closeResources = func() { client.CloseIdleConnections(); access.Close(); pool.Close() }
 	}
+	mux.HandleFunc("GET /readyz", servicehttp.Ready(pool.Ping))
 	api.Register(mux)
 	return closeResources, nil
 }

@@ -26,7 +26,7 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	api, closeDB, err := accessAPI(ctx)
+	api, closeDB, err := accessAPI(ctx, mux)
 	if err != nil {
 		return fmt.Errorf("access configuration: %w", err)
 	}

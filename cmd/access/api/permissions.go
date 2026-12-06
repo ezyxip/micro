@@ -14,9 +14,10 @@ import (
 	"github.com/ezyxip/micro/internal/access"
 	"github.com/ezyxip/micro/internal/access/httpapi"
 	"github.com/ezyxip/micro/internal/identity"
+	"github.com/ezyxip/micro/internal/servicehttp"
 )
 
-func accessAPI(ctx context.Context) (*httpapi.API, func(), error) {
+func accessAPI(ctx context.Context, mux *http.ServeMux) (*httpapi.API, func(), error) {
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
 		if os.Getenv("ACCESS_INTERNAL_ADDR") != "" || os.Getenv("AUTH_ISSUER") != "" || os.Getenv("AUTH_AUDIENCE") != "" || os.Getenv("AUTH_JWKS_URL") != "" {
@@ -38,6 +39,7 @@ func accessAPI(ctx context.Context) (*httpapi.API, func(), error) {
 		}
 		verifier = value
 	}
+	mux.HandleFunc("GET /readyz", servicehttp.Ready(pool.Ping))
 	return httpapi.New(access.NewPostgres(pool), verifier), pool.Close, nil
 }
 

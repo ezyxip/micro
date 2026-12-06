@@ -1,3 +1,10 @@
+x-auth: &auth
+  APP_ENV: test
+  AUTH_ISSUER: https://test.micro.invalid
+  AUTH_AUDIENCE: access-test
+  AUTH_JWKS_URL: file:///run/micro/jwks.json
+  SERVICE_CA_FILE: /run/micro/ca.pem
+
 x-scan-credentials: &scan-credentials
   AWS_ACCESS_KEY_ID: micro-scans
   AWS_SECRET_ACCESS_KEY: local-scan-storage-only
@@ -41,12 +48,23 @@ services:
       - "127.0.0.1::5432"
   answers:
     <<: *runtime
+    ports:
+      - "127.0.0.1::8080"
+      - "127.0.0.1::8443"
     environment:
-      <<: *scan-credentials
+      <<: [*auth, *scan-credentials]
+      ANSWERS_TLS_CERT_FILE: /run/micro/cert.pem
+      ANSWERS_TLS_KEY_FILE: /run/micro/key.pem
+      ANSWERS_INTERNAL_ADDR: ":8443"
+      ANSWERS_CLIENT_CA_FILE: /run/micro/ca.pem
+      ACCESS_INTERNAL_URL: "https://access:8443"
+      ANSWERS_RULES_FILE: "/run/micro/rules.json"
       AWS_REGION: us-east-1
       S3_ENDPOINT: http://scan-storage:8333
       S3_BUCKET: scans
       DATABASE_URL: postgres://answers:answers-local@postgres:5432/answers?sslmode=disable
+    volumes:
+      - "${TEST_RUNTIME_DIR:?Run make integration-test}/answers:/run/micro:ro"
     image: ${TEST_IMAGE_PREFIX:?Set isolated test image prefix}-answers:${IMAGE_TAG:-test}
     build:
       context: ..
@@ -54,19 +72,57 @@ services:
   appeals:
     <<: *runtime
     environment:
+      <<: *auth
+      APPEALS_TLS_CERT_FILE: /run/micro/cert.pem
+      APPEALS_TLS_KEY_FILE: /run/micro/key.pem
+      ACCESS_INTERNAL_URL: "https://access:8443"
+      APPEALS_RULES_FILE: "/run/micro/rules.json"
+      ANSWERS_INTERNAL_URL: "https://answers:8443"
       DATABASE_URL: postgres://appeals:appeals-local@postgres:5432/appeals?sslmode=disable
+    volumes:
+      - "${TEST_RUNTIME_DIR:?Run make integration-test}/appeals:/run/micro:ro"
     image: ${TEST_IMAGE_PREFIX:?Set isolated test image prefix}-appeals:${IMAGE_TAG:-test}
     build:
       context: ..
       dockerfile: deploy/appeals.Dockerfile
   access:
     <<: *runtime
+    ports:
+      - "127.0.0.1::8080"
+      - "127.0.0.1::8443"
     environment:
+      <<: *auth
+      ACCESS_TLS_CERT_FILE: /run/micro/cert.pem
+      ACCESS_TLS_KEY_FILE: /run/micro/key.pem
+      ACCESS_INTERNAL_ADDR: ":8443"
+      ACCESS_CLIENT_CA_FILE: /run/micro/ca.pem
       DATABASE_URL: postgres://access:access-local@postgres:5432/access?sslmode=disable
+    volumes:
+      - "${TEST_RUNTIME_DIR:?Run make integration-test}/access:/run/micro:ro"
     image: ${TEST_IMAGE_PREFIX:?Set isolated test image prefix}-access:${IMAGE_TAG:-test}
     build:
       context: ..
       dockerfile: deploy/access.Dockerfile
+  appeals-worker:
+    command: ["worker"]
+    init: true
+    read_only: true
+    healthcheck:
+      test: ["CMD", "worker", "ready"]
+      interval: 5s
+      timeout: 3s
+      start_period: 5s
+      retries: 10
+    environment:
+      DATABASE_URL: postgres://appeals:appeals-local@postgres:5432/appeals?sslmode=disable
+      SERVICE_CA_FILE: /run/micro/ca.pem
+      APPEALS_TLS_CERT_FILE: /run/micro/cert.pem
+      APPEALS_TLS_KEY_FILE: /run/micro/key.pem
+      ANSWERS_INTERNAL_URL: https://answers:8443
+    volumes:
+      - "${TEST_RUNTIME_DIR:?Run make integration-test}/appeals:/run/micro:ro"
+    image: ${TEST_IMAGE_PREFIX:?Set isolated test image prefix}-appeals:${IMAGE_TAG:-test}
+    pull_policy: never
 
 volumes:
   postgres-data:
