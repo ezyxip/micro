@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -96,7 +97,7 @@ func (v *Verifier) Subject(ctx context.Context, bearer string) (string, error) {
 	if errors.Is(err, ErrUnavailable) {
 		return "", ErrUnavailable
 	}
-	if err != nil || !token.Valid || claims.Subject == "" || strings.TrimSpace(claims.Subject) != claims.Subject {
+	if err != nil || !token.Valid || claims.Subject == "" || len(claims.Subject) > 256 || !utf8.ValidString(claims.Subject) || strings.ContainsRune(claims.Subject, 0) || strings.TrimSpace(claims.Subject) != claims.Subject {
 		return "", ErrInvalid
 	}
 	return claims.Subject, nil

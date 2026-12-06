@@ -161,5 +161,5 @@ func (t *Tournament) lastAdministrator(userID string) bool {
 }
 
 func validID(id string) bool {
-	return id != "" && utf8.ValidString(id) && !strings.ContainsRune(id, 0) && strings.TrimSpace(id) == id
+	return id != "" && len(id) <= 256 && utf8.ValidString(id) && !strings.ContainsRune(id, 0) && strings.TrimSpace(id) == id
 }
