@@ -72,13 +72,5 @@ func ExchangeJSON(ctx context.Context, client *http.Client, method, url string, 
 	if resp.StatusCode != http.StatusOK {
 		return resp.StatusCode, nil
 	}
-	const max = 256 << 10
-	data, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
-	if err != nil {
-		return resp.StatusCode, err
-	}
-	if len(data) > max {
-		return resp.StatusCode, errors.New("oversized internal response")
-	}
-	return resp.StatusCode, json.Unmarshal(data, result)
+	return resp.StatusCode, ReadJSON(resp.Body, result, 256<<10)
 }

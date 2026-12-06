@@ -9,7 +9,8 @@ import (
 func TestCheckVersionHistory(t *testing.T) {
 	now := time.Now()
 	sheet := AnswerSheet{ID: "sheet", Answers: []Answer{{TaskCode: "q"}}}
-	change := CheckChange{Findings: []CheckFinding{{TaskCode: "q", Verdict: "incorrect"}}}
+	score := 0.25
+	change := CheckChange{Findings: []CheckFinding{{TaskCode: "q", Verdict: "incorrect", Score: &score}}}
 	if _, err := RecordCheck(AnswerSheet{}, nil, change, "judge", now); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("must reject a missing sheet, got %v", err)
 	}
@@ -26,9 +27,10 @@ func TestCheckVersionHistory(t *testing.T) {
 	}
 	change.Reason = " revise answer "
 	change.Findings[0].Verdict = "partial"
+	score = 0.5
 	second, err := CorrectCheck(sheet, &first, change, "judge2", now)
 	if err != nil || second.Revision != 2 || second.PreviousVersionID != first.ID ||
-		second.Reason != "revise answer" || first.Findings[0].Verdict != "incorrect" {
+		second.Reason != "revise answer" || first.Findings[0].Verdict != "incorrect" || first.Findings[0].Score == nil || *first.Findings[0].Score != 0.25 {
 		t.Fatalf("unexpected second version %+v, %v", second, err)
 	}
 	if _, err := CorrectCheck(sheet, &second, change, "judge2", now); !errors.Is(err, ErrRevisionConflict) {

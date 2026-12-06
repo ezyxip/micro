@@ -12,13 +12,14 @@ import (
 	"time"
 
 	"github.com/ezyxip/micro/internal/answers"
-	"github.com/ezyxip/micro/internal/answers/s3scans"
 )
 
 type Attachments interface {
 	ReserveAttachment(context.Context, answers.Attachment) error
 	FinishAttachment(context.Context, string, int64) error
 	CancelAttachment(context.Context, string) (bool, error)
+	MarkAttachmentCleanup(context.Context, string) (bool, error)
+	ListAttachments(context.Context, string) ([]answers.Attachment, error)
 	Attachment(context.Context, string, string) (answers.Attachment, error)
 }
 
@@ -30,6 +31,7 @@ type ScanObjects interface {
 
 func (api API) registerScans(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+sheetPath+"/attachments", api.uploadScan)
+	mux.HandleFunc("GET "+sheetPath+"/attachments", api.listScans)
 	mux.HandleFunc("GET "+sheetPath+"/attachments/{attachment}", api.downloadScan)
 }
 
@@ -50,7 +52,7 @@ func (api API) uploadScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	r.Body = http.MaxBytesReader(w, r.Body, s3scans.MaxSize+(1<<20))
+	r.Body = http.MaxBytesReader(w, r.Body, answers.MaxScanSize+(1<<20))
 	parts, err := r.MultipartReader()
 	if err != nil {
 		problem(w, 400, "invalid_multipart")
@@ -92,7 +94,7 @@ func (api API) uploadScan(w http.ResponseWriter, r *http.Request) {
 
 	a.Size, err = api.ScanObjects.Put(ctx, a.ID, contentType, reader)
 	if err != nil {
-		if _, large := errors.AsType[*http.MaxBytesError](err); large || errors.Is(err, s3scans.ErrTooLarge) {
+		if _, large := errors.AsType[*http.MaxBytesError](err); large || errors.Is(err, answers.ErrScanTooLarge) {
 			problem(w, 413, "scan_too_large")
 			return
 		}
@@ -114,16 +116,46 @@ func (api API) uploadScan(w http.ResponseWriter, r *http.Request) {
 func (api API) cleanupScan(ctx context.Context, id string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	removed, err := api.Attachments.CancelAttachment(ctx, id)
+	marked, err := api.Attachments.MarkAttachmentCleanup(ctx, id)
 	if err != nil {
 		slog.Warn("pending scan cleanup deferred", "attachmentId", id)
 		return
 	}
-	if removed {
-		if err := api.ScanObjects.Delete(ctx, id); err != nil {
-			slog.Warn("scan object cleanup deferred", "attachmentId", id)
-		}
+	if !marked {
+		return
 	}
+	if err := api.ScanObjects.Delete(ctx, id); err != nil {
+		slog.Warn("scan object cleanup deferred", "attachmentId", id)
+		return
+	}
+	if _, err := api.Attachments.CancelAttachment(ctx, id); err != nil {
+		slog.Warn("scan reservation cleanup deferred", "attachmentId", id)
+	}
+}
+
+func (api API) listScans(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+	scope := requestScope(r)
+	if _, ok := api.reviewActor(ctx, w, r, "scan:read", scope); !ok {
+		return
+	}
+	if !api.scanReady(w) {
+		return
+	}
+	sheet := r.PathValue("sheet")
+	if _, err := api.Reviews.Sheet(ctx, scope, sheet); err != nil {
+		fail(w, err)
+		return
+	}
+	items, err := api.Attachments.ListAttachments(ctx, sheet)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Items []answers.Attachment `json:"items"`
+	}{items})
 }
 
 func (api API) downloadScan(w http.ResponseWriter, r *http.Request) {

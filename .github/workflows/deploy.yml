@@ -51,4 +51,5 @@ jobs:
           printf 'APP_ENV=%s\nANSWERS_DIGEST=%s\nAPPEALS_DIGEST=%s\nACCESS_DIGEST=%s\n' "$DEPLOY_ENV" "$ANSWERS_DIGEST" "$APPEALS_DIGEST" "$ACCESS_DIGEST" > images.next.env
           scp deploy/compose.release.yaml "$TARGET:compose.release.next.yaml"
           scp images.next.env "$TARGET:images.next.env"
+          # Migrators are rerunnable and may partially advance services. See ADR 0005.
           ssh "$TARGET" 'set -eu; docker compose -p micro --env-file runtime.env --env-file images.next.env -f compose.release.next.yaml pull; for service in answers appeals access; do docker compose -p micro --env-file runtime.env --env-file images.next.env -f compose.release.next.yaml run --rm --no-deps "$service" migrate; done; docker compose -p micro --env-file runtime.env --env-file images.next.env -f compose.release.next.yaml up -d --wait --wait-timeout 120; mv compose.release.next.yaml compose.release.yaml; mv images.next.env images.env'
