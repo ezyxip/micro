@@ -45,10 +45,15 @@ func (p *Postgres) update(ctx context.Context, tournamentID string, mutate func(
 		if err := mutate(tournament); err != nil {
 			return err
 		}
-		if err := storeTournament(ctx, tx, tournament); err != nil {
-			return err
+		if tournament.changed {
+			if err := storeTournament(ctx, tx, tournament); err != nil {
+				return err
+			}
 		}
 		if audit != nil {
+			if !tournament.changed {
+				audit.Result = "no_change"
+			}
 			return insertAudit(ctx, tx, tournamentID, *audit)
 		}
 		return nil
