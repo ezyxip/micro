@@ -63,3 +63,18 @@ func leaderPermits(action Action) bool {
 		return false
 	}
 }
+
+// Known reports whether action is in the service contract.
+func (action Action) Known() bool {
+	for role := range rolePermissions {
+		if permits(role, action) {
+			return true
+		}
+	}
+	return leaderPermits(action)
+}
+
+// Valid checks the IDs that identify a tournament or team participation.
+func (scope Scope) Valid() bool {
+	return validID(scope.TournamentID) && (scope.TeamParticipationID == "" || validID(scope.TeamParticipationID))
+}

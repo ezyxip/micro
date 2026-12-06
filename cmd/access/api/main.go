@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -14,31 +14,38 @@ import (
 )
 
 func main() {
+	if err := run(); err != nil {
+		slog.Error("access API failed", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", servicehttp.Health)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	api, closeDB, err := accessAPI(ctx)
+	if err != nil {
+		return fmt.Errorf("access configuration: %w", err)
+	}
+	defer closeDB()
+	internal, err := internalServer(api)
+	if err != nil {
+		return fmt.Errorf("internal listener configuration: %w", err)
+	}
 	addr := os.Getenv("HTTP_ADDR")
 	if addr == "" {
 		addr = ":8080"
 	}
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: time.Minute}
-	failed := make(chan error, 1)
-	go func() { failed <- srv.ListenAndServe() }()
-	select {
-	case err := <-failed:
-		if !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("HTTP server failed", "error", err)
-			os.Exit(1)
-		}
-	case <-ctx.Done():
-		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := srv.Shutdown(shutdown); err != nil {
-			slog.Error("HTTP shutdown failed", "error", err)
-			os.Exit(1)
-		}
+	listeners := []servicehttp.Listener{{Server: srv, Serve: srv.ListenAndServe}}
+	if internal != nil {
+		listeners = append(listeners, servicehttp.Listener{Server: internal, Serve: func() error {
+			return internal.ListenAndServeTLS(os.Getenv("ACCESS_TLS_CERT_FILE"), os.Getenv("ACCESS_TLS_KEY_FILE"))
+		}})
 	}
+	return servicehttp.Run(ctx, listeners...)
 }
