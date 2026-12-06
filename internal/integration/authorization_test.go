@@ -47,16 +47,18 @@ func TestAuthorizationContainers(t *testing.T) {
 		defer cancel()
 		check := *s
 		check.t = t
+		// Pause exercises the authorization deadline while keeping the dynamic ports
+		// assigned by Compose for later requests and TestContainerWorkflow.
+		if output, err := s.compose(ctx, "pause", "access"); err != nil {
+			t.Fatalf("pause access: %v: %s", err, output)
+		}
 		t.Cleanup(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
-			if output, err := s.compose(ctx, "up", "-d", "--wait", "--no-deps", "access"); err != nil {
-				t.Errorf("restart access: %v: %s", err, output)
+			if output, err := s.compose(ctx, "unpause", "access"); err != nil {
+				t.Errorf("unpause access: %v: %s", err, output)
 			}
 		})
-		if output, err := s.compose(ctx, "stop", "access"); err != nil {
-			t.Fatalf("stop access: %v: %s", err, output)
-		}
 		check.json(http.MethodPost, intake, s.operator, "unavailable", strings.Replace(sheet, `"q"`, `"unused"`, 1), 503)
 		check.json(http.MethodPost, submit, s.leader, "unavailable", appeal, 503)
 		check.json(http.MethodGet, sheetURL+"/checks", s.operator, "", "", 503)
