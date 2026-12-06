@@ -5,7 +5,9 @@ import (
 	"crypto/x509"
 	"errors"
 	"net/http"
+	"net/url"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -29,4 +31,14 @@ func TLSClient(certPath, keyPath, caPath string) (*http.Client, error) {
 	return &http.Client{Transport: transport, Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}, nil
+}
+
+// InternalEndpoint validates a configured base URL before it is used for service requests.
+func InternalEndpoint(endpoint string) (string, error) {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+		(u.Path != "" && u.Path != "/") {
+		return "", errors.New("invalid internal HTTPS endpoint")
+	}
+	return strings.TrimRight(endpoint, "/"), nil
 }

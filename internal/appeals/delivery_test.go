@@ -23,6 +23,7 @@ func TestDeliveryResponseClassification(t *testing.T) {
 	}{
 		{200, `{"appealId":"test","checkVersionId":"v2"}`, true, false},
 		{200, `{"appealId":"different","checkVersionId":"v2"}`, false, true},
+		{200, `{"appealId":"test","checkVersionId":"v2"}{}`, false, true},
 		{429, "", false, true},
 		{503, "", false, true},
 		{409, "", false, false},
@@ -39,9 +40,9 @@ func TestDeliveryResponseClassification(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ok, retry, _ := worker.send(t.Context(), delivery{id: "test", body: []byte("{}")})
-			if ok != entry.delivered || retry != entry.retry {
-				t.Fatalf("unexpected outcome success=%t retry=%t", ok, retry)
+			result := worker.send(t.Context(), delivery{id: "test", body: []byte("{}")})
+			if result.delivered != entry.delivered || result.retry != entry.retry {
+				t.Fatalf("unexpected outcome success=%t retry=%t", result.delivered, result.retry)
 			}
 		})
 	}
