@@ -38,6 +38,9 @@ func database(t *testing.T) (*access.Postgres, string) {
 		if _, err := pool.Exec(ctx, "DELETE FROM app.technical_audit WHERE tournament_id IN ($1, $2)", id, id+"-other"); err != nil {
 			t.Error(err)
 		}
+		if _, err := pool.Exec(ctx, "DELETE FROM app.technical_audit WHERE tournament_id=$1", id); err != nil {
+			t.Error(err)
+		}
 		if _, err := pool.Exec(ctx, "DELETE FROM app.access_tournament WHERE id=$1", id); err != nil {
 			t.Error(err)
 		}

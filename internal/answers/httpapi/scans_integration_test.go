@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -75,7 +76,7 @@ func TestScanHTTP(t *testing.T) {
 		return result
 	}
 	upload([]byte("plain text disguised as PDF"), 415)
-	large := make([]byte, s3scans.MaxSize+1)
+	large := make([]byte, answers.MaxScanSize+1)
 	copy(large, "%PDF-1.4")
 	upload(large, 413)
 	data := []byte("%PDF-1.4\nfixture\n%%EOF")
@@ -100,9 +101,28 @@ func TestScanHTTP(t *testing.T) {
 		got.Header().Get("Content-Type") != "application/pdf" {
 		t.Fatal("download bytes or security headers differ")
 	}
+	missing := answers.Attachment{ID: "cleanup-" + a.ID, SheetID: sheet.ID, ContentType: "application/pdf", ActorID: "operator", UploadedAt: time.Now()}
+	if err := api.Attachments.ReserveAttachment(t.Context(), missing); err != nil {
+		t.Fatal(err)
+	}
+	broken := api
+	broken.ScanObjects = failingScanDelete{ScanObjects: objects}
+	broken.cleanupScan(t.Context(), missing.ID)
+	var pending bool
+	if err := pool.QueryRow(t.Context(), "SELECT cleanup_pending FROM app.answer_sheet_attachments WHERE id=$1", missing.ID).Scan(&pending); err != nil || !pending {
+		t.Fatalf("failed S3 delete must retain reservation: %t %v", pending, err)
+	}
+	api.cleanupScan(t.Context(), missing.ID)
+
 	var attachments int
 	err = pool.QueryRow(t.Context(), "SELECT count(*) FROM app.answer_sheet_attachments WHERE answer_sheet_id=$1", sheet.ID).Scan(&attachments)
 	if err != nil || attachments != 1 {
 		t.Fatalf("expected one attachment, count=%d err=%v", attachments, err)
 	}
+}
+
+type failingScanDelete struct{ ScanObjects }
+
+func (failingScanDelete) Delete(context.Context, string) error {
+	return errors.New("test object store unavailable")
 }

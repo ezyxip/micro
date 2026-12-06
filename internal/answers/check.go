@@ -128,10 +128,10 @@ func findingErrors(answers []Answer, findings []CheckFinding) []FieldError {
 }
 
 func validVerdict(verdict string) bool {
-    switch verdict {
-    case "correct", "incorrect", "partial":
-        return true
-    default:
-        return false
-    }
+	switch verdict {
+	case "correct", "incorrect", "partial":
+		return true
+	default:
+		return false
+	}
 }
