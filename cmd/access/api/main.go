@@ -14,10 +14,10 @@ import (
 )
 
 func main() {
-    if err := run(); err != nil {
-        slog.Error("access API failed", "error", err)
-        os.Exit(1)
-    }
+	if err := run(); err != nil {
+		slog.Error("access API failed", "error", err)
+		os.Exit(1)
+	}
 }
 
 func run() error {
@@ -41,11 +41,11 @@ func run() error {
 	}
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: time.Minute}
-    listeners := []servicehttp.Listener{{Server:srv, Serve:srv.ListenAndServe}}
-    if internal != nil {
-        listeners = append(listeners, servicehttp.Listener{Server:internal, Serve:func() error {
-            return internal.ListenAndServeTLS(os.Getenv("ACCESS_TLS_CERT_FILE"), os.Getenv("ACCESS_TLS_KEY_FILE"))
-        }})
-    }
-    return servicehttp.Run(ctx, listeners...)
+	listeners := []servicehttp.Listener{{Server: srv, Serve: srv.ListenAndServe}}
+	if internal != nil {
+		listeners = append(listeners, servicehttp.Listener{Server: internal, Serve: func() error {
+			return internal.ListenAndServeTLS(os.Getenv("ACCESS_TLS_CERT_FILE"), os.Getenv("ACCESS_TLS_KEY_FILE"))
+		}})
+	}
+	return servicehttp.Run(ctx, listeners...)
 }
