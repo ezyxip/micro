@@ -29,7 +29,7 @@ func (api API) reference(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Second)
 	defer cancel()
-	ref, err := api.Reviews.CheckReference(ctx, tournament, team, version)
+	ref, err := api.Versions.CheckReference(ctx, tournament, team, version)
 	if errors.Is(err, answers.ErrNotFound) {
 		problem(w, http.StatusNotFound, "check_version_not_found")
 		return
@@ -64,7 +64,7 @@ func (api API) applyAppeal(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("appealId")
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
-	version, err := api.Reviews.ApplyAppeal(ctx, id, cmd, api.Now())
+	version, err := api.Corrections.ApplyAppeal(ctx, id, cmd, api.Now())
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusOK, map[string]string{"appealId": id, "checkVersionId": version})
