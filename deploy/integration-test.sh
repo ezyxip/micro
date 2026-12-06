@@ -6,6 +6,10 @@ cd "$root"
 project="micro-test-$(date +%s)-$$"
 export TEST_IMAGE_PREFIX="${TEST_IMAGE_PREFIX:-$project}"
 compose() { docker compose -p "$project" -f deploy/compose.test.yaml "$@"; }
+compose_address() {
+    address=$(compose port "$1" "$2") || return
+    case "$address" in *:*) printf '%s\n' "$address" ;; *) printf '127.0.0.1:%s\n' "$address" ;; esac
+}
 cleanup() { compose down --volumes --remove-orphans; }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -16,18 +20,14 @@ for service in answers appeals access; do
     compose run --rm --no-deps "$service" migrate
 done
 compose up -d --wait --wait-timeout 120 answers appeals access
-db_address=$(compose port postgres 5432)
-case "$db_address" in *:*) ;; *) db_address="127.0.0.1:$db_address" ;; esac
+db_address=$(compose_address postgres 5432)
 for service in answers appeals access; do
-    address=$(compose port "$service" 8080)
-    # Some Compose providers return only the port instead of host:port.
-    case "$address" in *:*) ;; *) address="127.0.0.1:$address" ;; esac
+    address=$(compose_address "$service" 8080)
     name=$(printf '%s' "$service" | tr '[:lower:]' '[:upper:]')
     export "TEST_${name}_URL=http://$address"
     export "TEST_${name}_DSN=postgres://$service:$service-local@$db_address/$service?sslmode=disable"
 done
-scan_address=$(compose port scan-storage 8333)
-case "$scan_address" in *:*) ;; *) scan_address="127.0.0.1:$scan_address" ;; esac
+scan_address=$(compose_address scan-storage 8333)
 scan_bucket="http://$scan_address/scans"
 scan_key="$scan_bucket/integration-$project"
 scan_access_key=$(compose exec -T scan-storage printenv AWS_ACCESS_KEY_ID)
@@ -39,6 +39,10 @@ s3() {
 s3 --retry 20 --retry-delay 1 --retry-max-time 45 --retry-all-errors "$scan_bucket" >/dev/null
 s3 -X PUT --data-binary 'scan fixture' "$scan_key" >/dev/null
 test "$(s3 "$scan_key")" = 'scan fixture'
-test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$scan_key")" = 403
+anonymous_status=$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$scan_key")
+if [ "$anonymous_status" != 403 ]; then
+    printf 'Anonymous scan read: expected HTTP 403, got %s\n' "$anonymous_status" >&2
+    exit 1
+fi
 s3 -X DELETE "$scan_key" >/dev/null
 go test -race -count=1 -tags=integration ./...
