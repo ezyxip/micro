@@ -1,6 +1,4 @@
 x-runtime: &runtime
-  environment:
-    HTTP_ADDR: ":8080"
   init: true
   stop_grace_period: 15s
   develop:
@@ -11,10 +9,26 @@ x-runtime: &runtime
         path: ./internal
       - action: rebuild
         path: ./go.mod
+      - action: rebuild
+        path: ./go.sum
 
 services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: postgres-local
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./deploy/init-postgres.sql:/docker-entrypoint-initdb.d/01-services.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -h localhost -U postgres"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
   answers:
     <<: *runtime
+    environment:
+      DATABASE_URL: postgres://answers:answers-local@postgres:5432/answers?sslmode=disable
     build:
       context: .
       dockerfile: deploy/answers.Dockerfile
@@ -22,6 +36,8 @@ services:
       - "127.0.0.1:${ANSWERS_PORT:-8080}:8080"
   appeals:
     <<: *runtime
+    environment:
+      DATABASE_URL: postgres://appeals:appeals-local@postgres:5432/appeals?sslmode=disable
     build:
       context: .
       dockerfile: deploy/appeals.Dockerfile
@@ -29,8 +45,13 @@ services:
       - "127.0.0.1:${APPEALS_PORT:-8081}:8080"
   access:
     <<: *runtime
+    environment:
+      DATABASE_URL: postgres://access:access-local@postgres:5432/access?sslmode=disable
     build:
       context: .
       dockerfile: deploy/access.Dockerfile
     ports:
       - "127.0.0.1:${ACCESS_PORT:-8082}:8080"
+
+volumes:
+  postgres-data:
