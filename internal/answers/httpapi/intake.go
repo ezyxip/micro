@@ -31,7 +31,12 @@ type VersionReader interface {
 	CheckReference(context.Context, string, string, string) (answers.CheckRef, error)
 }
 
+type AppealCorrector interface {
+	ApplyAppeal(context.Context, string, answers.AppealCorrection, time.Time) (string, error)
+}
+
 type API struct {
+	Corrections AppealCorrector
 	Sheets      SheetReader
 	Versions    VersionReader
 	Intake      answers.Intake

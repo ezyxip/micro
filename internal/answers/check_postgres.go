@@ -29,11 +29,11 @@ func (p *Postgres) Correct(ctx context.Context, cmd CheckCommand) (CheckVersion,
 const sheetByScope = `SELECT ` + sheetColumns + ` FROM app.answer_sheets s
 	WHERE s.tournament_id=$1 AND s.game_id=$2 AND s.team_participation_id=$3 AND s.id=$4`
 
-const versionColumns = "id,answer_sheet_id,revision,coalesce(previous_version_id,''),findings,author_id,reason,recorded_at"
+const versionColumns = "id,answer_sheet_id,revision,coalesce(previous_version_id,''),findings,author_id,reason,recorded_at,coalesce(appeal_id,'')"
 
 func versionTargets(version *CheckVersion) []any {
 	return []any{&version.ID, &version.AnswerSheetID, &version.Revision, &version.PreviousVersionID,
-		&version.Findings, &version.AuthorID, &version.Reason, &version.RecordedAt}
+		&version.Findings, &version.AuthorID, &version.Reason, &version.RecordedAt, &version.AppealID}
 }
 
 func (p *Postgres) writeCheck(ctx context.Context, cmd CheckCommand,
@@ -82,20 +82,21 @@ type checkEvent struct {
 	TeamParticipationID string    `json:"teamParticipationId"`
 	SheetID             string    `json:"answerSheetId"`
 	CheckVersionID      string    `json:"checkVersionId"`
+	AppealID            string    `json:"appealId,omitempty"`
 	Version             int64     `json:"version"`
 }
 
 func storeCheck(ctx context.Context, tx pgx.Tx, sheet AnswerSheet, version CheckVersion) error {
 	if _, err := tx.Exec(ctx, `INSERT INTO app.check_versions
-		(id,answer_sheet_id,revision,previous_version_id,findings,author_id,reason,recorded_at)
-		VALUES($1,$2,$3,nullif($4,''),$5,$6,$7,$8)`, version.ID, sheet.ID, version.Revision,
-		version.PreviousVersionID, version.Findings, version.AuthorID, version.Reason, version.RecordedAt); err != nil {
+		(id,answer_sheet_id,revision,previous_version_id,findings,author_id,reason,recorded_at,appeal_id)
+		VALUES($1,$2,$3,nullif($4,''),$5,$6,$7,$8,nullif($9,''))`, version.ID, sheet.ID, version.Revision,
+		version.PreviousVersionID, version.Findings, version.AuthorID, version.Reason, version.RecordedAt, version.AppealID); err != nil {
 		return fmt.Errorf("insert check version: %w", err)
 	}
 	event := checkEvent{
 		EventID: rand.Text(), Type: "check.version_recorded", SchemaVersion: 1, OccurredAt: version.RecordedAt,
 		TournamentID: sheet.TournamentID, GameID: sheet.GameID, TeamParticipationID: sheet.TeamParticipationID,
-		SheetID: sheet.ID, CheckVersionID: version.ID, Version: version.Revision,
+		SheetID: sheet.ID, CheckVersionID: version.ID, Version: version.Revision, AppealID: version.AppealID,
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO app.check_outbox (event_id,check_version_id,payload,occurred_at)
 		VALUES($1,$2,$3,$4)`, event.EventID, version.ID, event, event.OccurredAt); err != nil {
