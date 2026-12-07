@@ -3,10 +3,12 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/ezyxip/micro/internal/answers"
+	"github.com/ezyxip/micro/internal/checkref"
 	"github.com/ezyxip/micro/internal/servicehttp"
 )
 
@@ -47,7 +49,17 @@ func (api API) reference(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusServiceUnavailable, "unavailable")
 		return
 	}
-	writeJSON(w, http.StatusOK, ref)
+	body, err := ref.Encode()
+	if err != nil {
+		slog.Error("encode saved check reference", "error", err)
+		problem(w, http.StatusServiceUnavailable, "unavailable")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	if _, err := w.Write(body); err != nil {
+		slog.Warn("write check reference", "error", err)
+	}
 }
 
 func appealsPeer(r *http.Request) bool {
@@ -81,6 +93,8 @@ func (api API) applyAppeal(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusNotFound, "check_version_not_found")
 	case errors.Is(err, answers.ErrCheckConflict):
 		problem(w, http.StatusConflict, "check_conflict")
+	case errors.Is(err, checkref.ErrTooLarge):
+		problem(w, http.StatusUnprocessableEntity, "check_reference_too_large")
 	case invalidCorrection(err):
 		problem(w, http.StatusBadRequest, "invalid_request")
 	default:

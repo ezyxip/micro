@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ezyxip/micro/internal/appeals"
+	"github.com/ezyxip/micro/internal/checkref"
 	"github.com/ezyxip/micro/internal/servicehttp"
 )
 
@@ -24,15 +25,6 @@ func New(httpClient *http.Client, endpoint string) (*Client, error) {
 		return nil, err
 	}
 	return &Client{http: httpClient, base: base}, nil
-}
-
-type checkReference struct {
-	TournamentID        string   `json:"tournamentId"`
-	TeamParticipationID string   `json:"teamParticipationId"`
-	GameID              string   `json:"gameId"`
-	CheckVersionID      string   `json:"checkVersionId"`
-	AnswerSheetID       string   `json:"answerSheetId"`
-	TaskCodes           []string `json:"taskCodes"`
 }
 
 func (c *Client) GameForVersion(ctx context.Context, scope appeals.Scope, id string) (string, error) {
@@ -56,22 +48,22 @@ func (c *Client) VerifyChangeTasks(ctx context.Context, scope appeals.Scope, id 
 	return nil
 }
 
-func (c *Client) reference(ctx context.Context, scope appeals.Scope, id string) (checkReference, error) {
+func (c *Client) reference(ctx context.Context, scope appeals.Scope, id string) (checkref.Response, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	path := "/internal/v1/tournaments/" + url.PathEscape(scope.TournamentID) + "/team-participations/" +
 		url.PathEscape(scope.TeamParticipationID) + "/check-versions/" + url.PathEscape(id)
-	var ref checkReference
-	status, err := servicehttp.ExchangeJSON(ctx, c.http, http.MethodGet, c.base+path, nil, &ref)
+	var ref checkref.Response
+	status, err := servicehttp.ExchangeJSON(ctx, c.http, http.MethodGet, c.base+path, nil, &ref, checkref.MaxResponseBytes)
 	if err != nil {
-		return checkReference{}, err
+		return checkref.Response{}, err
 	}
 	if status == http.StatusNotFound {
-		return checkReference{}, appeals.ErrNotFound
+		return checkref.Response{}, appeals.ErrNotFound
 	}
-	if status != http.StatusOK || ref.TournamentID != scope.TournamentID || ref.TeamParticipationID != scope.TeamParticipationID || ref.CheckVersionID != id ||
-		!appeals.ValidID(ref.GameID) || !appeals.ValidID(ref.AnswerSheetID) {
-		return checkReference{}, errors.New("invalid answers lookup response")
+	if status != http.StatusOK || ref.TournamentID != scope.TournamentID || ref.TeamParticipationID != scope.TeamParticipationID || ref.ID != id ||
+		!appeals.ValidID(ref.GameID) || !appeals.ValidID(ref.SheetID) {
+		return checkref.Response{}, errors.New("invalid answers lookup response")
 	}
 	return ref, nil
 }

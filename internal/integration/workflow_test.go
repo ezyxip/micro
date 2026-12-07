@@ -8,11 +8,13 @@ import (
 	"crypto/rand"
 	"mime/multipart"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ezyxip/micro/internal/answers/s3scans"
+	"github.com/ezyxip/micro/internal/checkref"
 )
 
 func TestContainerWorkflow(t *testing.T) {
@@ -22,6 +24,7 @@ func TestContainerWorkflow(t *testing.T) {
 	s.role(http.MethodPut, "commission", "appeal_commission_member")
 	s.leaderFor("team")
 	s.leaderFor("other")
+	s.checkLargeReference()
 
 	approvedSheet := s.acceptSheet("team", "first")
 	s.checkScan(approvedSheet)
@@ -239,5 +242,47 @@ func (s *stack) waitForLostConfirmation(appealID, marker string) {
 			s.t.Fatal("worker did not commit correction under lease")
 		case <-tick.C:
 		}
+	}
+}
+
+func (s *stack) checkLargeReference() {
+	s.t.Helper()
+	var intake, check strings.Builder
+	intake.WriteString(`{"teamParticipationId":"team","answers":[`)
+	check.WriteString(`{"findings":[`)
+	prefix := strings.Repeat("<", 240)
+	for i := range 900 {
+		if i != 0 {
+			intake.WriteString(",")
+			check.WriteString(",")
+		}
+		code := prefix + strconv.Itoa(i)
+		intake.WriteString(`{"taskCode":"` + code + `","value":""}`)
+		check.WriteString(`{"taskCode":"` + code + `","verdict":"incorrect"}`)
+	}
+	intake.WriteString("]}")
+	check.WriteString("]}")
+	const publicLimit = 256 << 10
+	if check.Len() > publicLimit {
+		s.t.Fatal("oversized public test fixture")
+	}
+	// Consume every byte of the public update budget while keeping codes that
+	// expand sixfold in the reference response.
+	payload := check.String() + strings.Repeat(" ", publicLimit-check.Len())
+	game := s.answers + s.path() + "/games/game"
+	sheet := parse[struct{ ID string }](s.t, s.json(http.MethodPost, game+"/answer-sheets", s.operator, "large-ref", intake.String(), 201))
+	sheetURL := game + "/team-participations/team/answer-sheets/" + sheet.ID
+	initial := parse[revision](s.t, s.json(http.MethodPost, sheetURL+"/checks", s.operator, "", payload, 201))
+	path := mustEnv(s.t, "TEST_ANSWERS_INTERNAL_URL") + "/internal/v1/tournaments/" + s.tournament + "/team-participations/team/check-versions/" + initial.CheckVersionID
+	ref := s.request(s.internal("appeals"), requestSpec{method: http.MethodGet, url: path}, 200)
+	if len(ref) <= publicLimit || len(ref) > checkref.MaxResponseBytes {
+		s.t.Fatalf("unexpected reference size %d", len(ref))
+	}
+	appeal := s.submitAppeal("team", initial.CheckVersionID, "large-ref")
+	s.json(http.MethodPost, appeal.url+"/uphold", s.commission, "", `{"changes":[{"taskCode":"`+prefix+`0","verdict":"correct"}]}`, 200)
+	s.waitForExecution(appeal, 1)
+	history := s.history(sheetURL)
+	if len(history) != 2 || history[0].AppealID != appeal.id || len(history[0].Findings) != 900 || history[0].Findings[0].Verdict != "correct" {
+		s.t.Fatal("large check correction is missing or incomplete")
 	}
 }

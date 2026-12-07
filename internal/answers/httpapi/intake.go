@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ezyxip/micro/internal/answers"
+	"github.com/ezyxip/micro/internal/checkref"
 	"github.com/ezyxip/micro/internal/servicehttp"
 )
 
@@ -28,7 +29,7 @@ type SheetReader interface {
 }
 
 type VersionReader interface {
-	CheckReference(context.Context, string, string, string) (answers.CheckRef, error)
+	CheckReference(context.Context, string, string, string) (checkref.Response, error)
 }
 
 type AppealCorrector interface {
@@ -146,6 +147,8 @@ func fail(w http.ResponseWriter, err error) {
 		problem(w, http.StatusNotFound, "not_found")
 	case errors.Is(err, answers.ErrRevisionConflict):
 		problem(w, http.StatusConflict, "revision_conflict")
+	case errors.Is(err, checkref.ErrTooLarge):
+		problem(w, http.StatusUnprocessableEntity, "check_reference_too_large")
 	case errors.Is(err, answers.ErrIntakeClosed):
 		problem(w, http.StatusConflict, "intake_closed")
 	case errors.Is(err, answers.ErrTeamNotAdmitted):

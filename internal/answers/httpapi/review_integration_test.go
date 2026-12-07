@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/ezyxip/micro/internal/answers"
+	"github.com/ezyxip/micro/internal/checkref"
 )
 
 func readBody[T any](t *testing.T, response *httptest.ResponseRecorder) T {
@@ -108,7 +109,7 @@ func testReferenceTLS(t *testing.T, api API, path, sheetID, versionID string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var ref answers.CheckRef
+		var ref checkref.Response
 		err = json.NewDecoder(response.Body).Decode(&ref)
 		if closeErr := response.Body.Close(); closeErr != nil {
 			t.Error(closeErr)
