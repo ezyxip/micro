@@ -101,28 +101,28 @@ func TestScanHTTP(t *testing.T) {
 		got.Header().Get("Content-Type") != "application/pdf" {
 		t.Fatal("download bytes or security headers differ")
 	}
-	missing := answers.Attachment{ID: "cleanup-" + a.ID, SheetID: sheet.ID, ContentType: "application/pdf", ActorID: "operator", UploadedAt: time.Now()}
-	if err := api.Attachments.ReserveAttachment(t.Context(), missing); err != nil {
+	missingID := "cleanup-" + a.ID
+	if _, err := pool.Exec(t.Context(), `INSERT INTO app.answer_sheet_attachments
+        (id,answer_sheet_id,content_type,uploaded_by,uploaded_at)
+        VALUES($1,$2,'application/pdf','operator',clock_timestamp()-interval '3 minutes')`, missingID, sheet.ID); err != nil {
 		t.Fatal(err)
 	}
-	broken := api
-	broken.ScanObjects = failingScanDelete{ScanObjects: objects}
-	broken.cleanupScan(t.Context(), missing.ID)
+	store := answers.NewPostgres(pool)
+	deleteErr := errors.New("test object store unavailable")
+	if _, err := store.RecoverScan(t.Context(), missingID, func(context.Context, string) error { return deleteErr }); !errors.Is(err, deleteErr) {
+		t.Fatalf("temporary cleanup error: %v", err)
+	}
 	var pending bool
-	if err := pool.QueryRow(t.Context(), "SELECT cleanup_pending FROM app.answer_sheet_attachments WHERE id=$1", missing.ID).Scan(&pending); err != nil || !pending {
+	if err := pool.QueryRow(t.Context(), "SELECT cleanup_pending FROM app.answer_sheet_attachments WHERE id=$1", missingID).Scan(&pending); err != nil || !pending {
 		t.Fatalf("failed S3 delete must retain reservation: %t %v", pending, err)
 	}
-	api.cleanupScan(t.Context(), missing.ID)
+	if removed, err := store.RecoverScan(t.Context(), missingID, objects.Delete); err != nil || !removed {
+		t.Fatalf("retry cleanup: %t %v", removed, err)
+	}
 
 	var attachments int
 	err = pool.QueryRow(t.Context(), "SELECT count(*) FROM app.answer_sheet_attachments WHERE answer_sheet_id=$1", sheet.ID).Scan(&attachments)
 	if err != nil || attachments != 1 {
 		t.Fatalf("expected one attachment, count=%d err=%v", attachments, err)
 	}
-}
-
-type failingScanDelete struct{ ScanObjects }
-
-func (failingScanDelete) Delete(context.Context, string) error {
-	return errors.New("test object store unavailable")
 }
