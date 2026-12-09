@@ -24,7 +24,6 @@ func TestContainerWorkflow(t *testing.T) {
 	s.leaderFor("other")
 
 	approvedSheet := s.acceptSheet("team", "first")
-	s.checkScan(approvedSheet)
 	first := s.recordCheck(approvedSheet)
 	opened := s.submitAppeal("team", first, "first")
 	restoreConfirmation := s.loseConfirmation(opened.id)
@@ -61,6 +60,7 @@ func TestContainerWorkflow(t *testing.T) {
 		WHERE a.tournament_id=$1 AND a.team_participation_id='other'`, s.tournament).Scan(&outbox); err != nil || outbox != 0 {
 		t.Fatalf("rejection created delivery: count=%d err=%v", outbox, err)
 	}
+	s.checkScan(approvedSheet)
 }
 
 type appealReference struct{ id, url string }
@@ -118,6 +118,7 @@ func (s *stack) checkScan(sheet string) {
 	if !bytes.Equal(got, data) {
 		s.t.Fatal("download changed file contents")
 	}
+	s.checkScanRecovery(sheet, uploaded.ID, storage)
 }
 
 type revision struct {

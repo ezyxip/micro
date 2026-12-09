@@ -15,18 +15,14 @@ import (
 )
 
 type Attachments interface {
-	ReserveAttachment(context.Context, answers.Attachment) error
-	FinishAttachment(context.Context, string, int64) error
-	CancelAttachment(context.Context, string) (bool, error)
-	MarkAttachmentCleanup(context.Context, string) (bool, error)
+	UploadAttachment(context.Context, answers.Attachment, io.Reader, answers.ScanUploadStorage, func() error) (answers.Attachment, error)
 	ListAttachments(context.Context, string) ([]answers.Attachment, error)
 	Attachment(context.Context, string, string) (answers.Attachment, error)
 }
 
 type ScanObjects interface {
-	Put(context.Context, string, string, io.Reader) (int64, error)
+	answers.ScanUploadStorage
 	Open(context.Context, string) (io.ReadCloser, error)
-	Delete(context.Context, string) error
 }
 
 func (api API) registerScans(mux *http.ServeMux) {
@@ -80,8 +76,8 @@ func (api API) uploadScan(w http.ResponseWriter, r *http.Request) {
 		problem(w, 415, "unsupported_scan_type")
 		return
 	}
-	a := answers.Attachment{ID: rand.Text(), SheetID: sheet, ContentType: contentType, ActorID: actor, UploadedAt: api.Now().UTC().Truncate(time.Microsecond)}
-	size, err := api.persistScan(ctx, a, reader, func() error {
+	a := answers.Attachment{ID: rand.Text(), SheetID: sheet, ContentType: contentType, ActorID: actor}
+	a, err = api.Attachments.UploadAttachment(ctx, a, reader, api.ScanObjects, func() error {
 		if _, err := parts.NextPart(); err != io.EOF {
 			return errors.Join(errInvalidScanParts, err)
 		}
@@ -89,7 +85,6 @@ func (api API) uploadScan(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case err == nil:
-		a.Size = size
 		writeJSON(w, http.StatusCreated, a)
 	case errors.Is(err, answers.ErrScanTooLarge):
 		problem(w, http.StatusRequestEntityTooLarge, "scan_too_large")
@@ -105,46 +100,6 @@ func (api API) uploadScan(w http.ResponseWriter, r *http.Request) {
 }
 
 var errInvalidScanParts = errors.New("expected exactly one scan part")
-
-func (api API) persistScan(ctx context.Context, a answers.Attachment, content io.Reader, finishInput func() error) (size int64, err error) {
-	// Cleanup checks the reservation before deleting any ready or ambiguously committed object.
-	defer func() {
-		if err != nil {
-			api.cleanupScan(ctx, a.ID)
-		}
-	}()
-	if err := api.Attachments.ReserveAttachment(ctx, a); err != nil {
-		return 0, err
-	}
-	size, err = api.ScanObjects.Put(ctx, a.ID, a.ContentType, content)
-	if err != nil {
-		return 0, err
-	}
-	if err := finishInput(); err != nil {
-		return 0, err
-	}
-	return size, api.Attachments.FinishAttachment(ctx, a.ID, size)
-}
-
-func (api API) cleanupScan(ctx context.Context, id string) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	marked, err := api.Attachments.MarkAttachmentCleanup(ctx, id)
-	if err != nil {
-		slog.Warn("pending scan cleanup deferred", "attachmentId", id)
-		return
-	}
-	if !marked {
-		return
-	}
-	if err := api.ScanObjects.Delete(ctx, id); err != nil {
-		slog.Warn("scan object cleanup deferred", "attachmentId", id)
-		return
-	}
-	if _, err := api.Attachments.CancelAttachment(ctx, id); err != nil {
-		slog.Warn("scan reservation cleanup deferred", "attachmentId", id)
-	}
-}
 
 func (api API) listScans(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)

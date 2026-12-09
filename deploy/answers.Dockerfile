@@ -6,6 +6,7 @@ COPY cmd/ cmd/
 COPY internal/ internal/
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/api ./cmd/answers/api
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/migrate ./cmd/answers/migrate
+RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/recover-scan ./cmd/answers/recover-scan
 
 FROM alpine:3.23
 RUN apk add --no-cache ca-certificates && adduser -D -u 10001 app

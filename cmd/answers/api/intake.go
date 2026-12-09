@@ -138,12 +138,27 @@ func setupAnswers(ctx context.Context, mux *http.ServeMux) (*http.Server, func()
 	if err != nil {
 		return nil, nil, errors.New("invalid answers database configuration")
 	}
-	store := answers.NewPostgres(pool)
+	scanConfig := pool.Config()
+	scanConfig.MaxConns, scanConfig.MinConns, scanConfig.MinIdleConns = 2, 0, 0
+	scanPool, err := pgxpool.NewWithConfig(ctx, scanConfig)
+	if err != nil {
+		pool.Close()
+		if client != nil {
+			client.Close()
+		}
+		return nil, nil, err
+	}
+	store := answers.NewPostgresWithScanPool(pool, scanPool)
 	api := httpapi.API{Intake: answers.Intake{Store: store, Rules: rules}, Reviews: store, Sheets: store, Versions: store, Corrections: store, Now: time.Now}
-	closeDB := pool.Close
+	closeDB := func() {
+		if client != nil {
+			client.Close()
+		}
+		scanPool.Close()
+		pool.Close()
+	}
 	if client != nil {
 		api.Gate = client
-		closeDB = func() { client.Close(); pool.Close() }
 	}
 	if endpoint := os.Getenv("S3_ENDPOINT"); endpoint != "" {
 		storage, err := s3scans.New(endpoint, os.Getenv("S3_BUCKET"), os.Getenv("AWS_REGION"), os.Getenv("AWS_ACCESS_KEY_ID"), os.Getenv("AWS_SECRET_ACCESS_KEY"))

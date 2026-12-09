@@ -12,11 +12,15 @@ import (
 )
 
 type Postgres struct {
-	pool *pgxpool.Pool
+	pool, scanPool *pgxpool.Pool
 }
 
 func NewPostgres(pool *pgxpool.Pool) *Postgres {
-	return &Postgres{pool: pool}
+	return NewPostgresWithScanPool(pool, pool)
+}
+
+func NewPostgresWithScanPool(pool, scanPool *pgxpool.Pool) *Postgres {
+	return &Postgres{pool: pool, scanPool: scanPool}
 }
 
 const sheetColumns = "s.id, s.tournament_id, s.game_id, s.team_participation_id, s.answers, s.accepted_by, s.accepted_at"
