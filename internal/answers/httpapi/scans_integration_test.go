@@ -116,6 +116,9 @@ func TestScanHTTP(t *testing.T) {
 	if err := pool.QueryRow(t.Context(), "SELECT cleanup_pending FROM app.answer_sheet_attachments WHERE id=$1", missingID).Scan(&pending); err != nil || !pending {
 		t.Fatalf("failed S3 delete must retain reservation: %t %v", pending, err)
 	}
+	if _, err := pool.Exec(t.Context(), "UPDATE app.answer_sheet_attachments SET uploaded_at=clock_timestamp() WHERE id=$1", missingID); err != nil {
+		t.Fatal(err)
+	}
 	if removed, err := store.RecoverScan(t.Context(), missingID, objects.Delete); err != nil || !removed {
 		t.Fatalf("retry cleanup: %t %v", removed, err)
 	}

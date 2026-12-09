@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -13,9 +14,14 @@ import (
 
 const MaxScanSize int64 = 20 << 20
 
+// Allow an in-flight storage request to settle after a lost session.
+const scanRecoveryGrace = 2 * time.Minute
+
 var (
 	ErrScanTooLarge        = errors.New("scan exceeds size limit")
 	ErrAttachmentFinalized = errors.New("scan attachment already finalized")
+	ErrScanUploadActive    = errors.New("scan upload or recovery is active")
+	ErrScanTooRecent       = errors.New("scan reservation is younger than the recovery grace period")
 )
 
 type Attachment struct {
@@ -26,15 +32,6 @@ type Attachment struct {
 	ActorID     string    `json:"uploadedBy"`
 	UploadedAt  time.Time `json:"uploadedAt"`
 }
-
-// The grace period covers the upload deadline and time for a storage request
-// to settle after a lost database connection. Age alone never authorizes recovery.
-const scanRecoveryGrace = 2 * time.Minute
-
-var (
-	ErrScanUploadActive = errors.New("scan upload or recovery is active")
-	ErrScanTooRecent    = errors.New("scan reservation is younger than the recovery grace period")
-)
 
 type ScanUploadStorage interface {
 	Put(context.Context, string, string, io.Reader) (int64, error)
@@ -58,6 +55,9 @@ func (p *Postgres) UploadAttachment(ctx context.Context, a Attachment, content i
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
 			_, cleanupErr := cleanScan(cleanup, conn, a.ID, objects.Delete)
+			if cleanupErr != nil {
+				slog.Warn("scan cleanup failed", "attachmentId", a.ID, "error", cleanupErr)
+			}
 			err = errors.Join(err, cleanupErr)
 		}()
 		a.Size, err = objects.Put(ctx, a.ID, a.ContentType, content)
@@ -95,24 +95,24 @@ func finishAttachment(ctx context.Context, conn *pgxpool.Conn, id string, size i
 	return ErrAttachmentFinalized
 }
 
-// RecoverScan cleans one sufficiently old pending reservation. A confirmed
-// or absent reservation returns false without touching object storage.
+// RecoverScan cleans a reservation marked for cleanup or older than the grace period.
+// A confirmed or absent reservation returns false without touching object storage.
 func (p *Postgres) RecoverScan(ctx context.Context, id string, deleteObject func(context.Context, string) error) (removed bool, err error) {
 	if !ValidID(id) {
 		return false, &ValidationError{Fields: []FieldError{{"attachmentId", "invalid"}}}
 	}
 	err = p.withScanLock(ctx, id, func(conn *pgxpool.Conn) error {
-		var oldEnough bool
-		err := conn.QueryRow(ctx, `SELECT uploaded_at <= clock_timestamp()-$2::bigint*interval '1 second'
+		var eligible bool
+		err := conn.QueryRow(ctx, `SELECT cleanup_pending OR uploaded_at <= clock_timestamp()-$2::bigint*interval '1 second'
             FROM app.answer_sheet_attachments WHERE id=$1 AND size_bytes IS NULL`,
-			id, int64(scanRecoveryGrace/time.Second)).Scan(&oldEnough)
+			id, int64(scanRecoveryGrace/time.Second)).Scan(&eligible)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return fmt.Errorf("read scan reservation: %w", err)
 		}
-		if !oldEnough {
+		if !eligible {
 			return ErrScanTooRecent
 		}
 		removed, err = cleanScan(ctx, conn, id, deleteObject)
@@ -139,8 +139,8 @@ func cleanScan(ctx context.Context, conn *pgxpool.Conn, id string, deleteObject 
 	return true, nil
 }
 
-func (p *Postgres) withScanLock(ctx context.Context, id string, operation func(*pgxpool.Conn) error) (err error) {
-	conn, err := p.pool.Acquire(ctx)
+func (p *Postgres) withScanLock(ctx context.Context, id string, operation func(*pgxpool.Conn) error) error {
+	conn, err := p.scanPool.Acquire(ctx)
 	if err != nil {
 		return fmt.Errorf("get scan database session: %w", err)
 	}
@@ -163,7 +163,8 @@ func (p *Postgres) withScanLock(ctx context.Context, id string, operation func(*
 			return
 		}
 		// A session with an ambiguous lock must never return to the pool.
-		err = errors.Join(err, errors.New("release scan database lock"), unlockErr, discardScanSession(ctx, conn))
+		slog.Warn("release scan database lock failed", "attachmentId", id, "unlocked", unlocked,
+			"error", errors.Join(unlockErr, discardScanSession(ctx, conn)))
 	}()
 	return operation(conn)
 }

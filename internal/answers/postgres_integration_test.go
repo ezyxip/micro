@@ -93,3 +93,30 @@ func TestIntakePostgresReplay(t *testing.T) {
 		t.Fatalf("a second sheet with a distinct task should succeed: %v", err)
 	}
 }
+
+func TestScanLockReleaseKeepsOperationResult(t *testing.T) {
+	store, _ := testRepository(t)
+	cfg := store.pool.Config()
+	cfg.MaxConns = 1
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	store = NewPostgresWithScanPool(store.pool, pool)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	id := rand.Text()
+	if err := store.withScanLock(ctx, id, func(conn *pgxpool.Conn) error {
+		if pool.Stat().AcquiredConns() != 1 || store.pool.Stat().AcquiredConns() != 0 {
+			t.Error("upload lock did not use the isolated scan pool")
+		}
+		_, err := conn.Exec(ctx, "SELECT pg_advisory_unlock_all()")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.withScanLock(ctx, id, func(*pgxpool.Conn) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+}

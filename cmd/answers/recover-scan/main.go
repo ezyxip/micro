@@ -48,10 +48,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	message := "no pending reservation"
 	if removed {
-		_, err = fmt.Fprintln(os.Stdout, "scan reservation removed")
-	} else {
-		_, err = fmt.Fprintln(os.Stdout, "no pending reservation")
+		message = "scan reservation removed"
 	}
+	_, err = fmt.Fprintln(os.Stdout, message)
 	return err
 }
