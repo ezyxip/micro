@@ -5,8 +5,12 @@ package answers
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/ezyxip/micro/internal/checkref"
 )
 
 func TestCheckPostgresLifecycle(t *testing.T) {
@@ -94,5 +98,33 @@ func TestQueueCursor(t *testing.T) {
 		if err != nil || len(items) != 0 {
 			t.Fatalf("cursor=%+v items=%+v err=%v", cursor, items, err)
 		}
+	}
+}
+
+func TestOversizedReferenceRollsBackCheck(t *testing.T) {
+	store, scope := testRepository(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	// Exercise the persistence guard directly, beyond the public request limit.
+	input := IntakeInput{GameScope: scope}
+	change := CheckChange{}
+	for i := range 1450 {
+		code := fmt.Sprintf("%s%04d", strings.Repeat("<", 252), i)
+		input.Answers = append(input.Answers, Answer{TaskCode: code})
+		change.Findings = append(change.Findings, CheckFinding{TaskCode: code, Verdict: "incorrect"})
+	}
+	now := time.Now()
+	intake := Intake{Store: store, Rules: &fixedRules{open: true, admitted: true}}
+	result, err := intake.Submit(ctx, input, "operator", "key", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.Record(ctx, CheckCommand{GameScope: scope, SheetID: result.Sheet.ID, CheckChange: change, ActorID: "judge", Now: now})
+	if !errors.Is(err, checkref.ErrTooLarge) {
+		t.Fatalf("oversized reference: %v", err)
+	}
+	history, err := store.History(ctx, scope, result.Sheet.ID, 0)
+	if err != nil || len(history) != 0 {
+		t.Fatalf("check history after rejection: %v, %v", history, err)
 	}
 }

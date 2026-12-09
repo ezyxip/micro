@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/ezyxip/micro/internal/checkref"
 )
 
 type QueueItem struct {
@@ -61,15 +63,8 @@ func (p *Postgres) History(ctx context.Context, scope GameScope, sheetID string,
 	})
 }
 
-type CheckRef struct {
-	GameScope
-	SheetID   string   `json:"answerSheetId"`
-	ID        string   `json:"checkVersionId"`
-	TaskCodes []string `json:"taskCodes"`
-}
-
-func (p *Postgres) CheckReference(ctx context.Context, tournamentID, participationID, versionID string) (CheckRef, error) {
-	var ref CheckRef
+func (p *Postgres) CheckReference(ctx context.Context, tournamentID, participationID, versionID string) (checkref.Response, error) {
+	var ref checkref.Response
 	err := p.pool.QueryRow(ctx, `SELECT s.tournament_id,s.game_id,s.team_participation_id,s.id,v.id,
         ARRAY(SELECT item->>'taskCode' FROM jsonb_array_elements(v.findings) item)
 		FROM app.check_versions v JOIN app.answer_sheets s ON s.id=v.answer_sheet_id
@@ -77,7 +72,7 @@ func (p *Postgres) CheckReference(ctx context.Context, tournamentID, participati
 		tournamentID, participationID, versionID).
 		Scan(&ref.TournamentID, &ref.GameID, &ref.TeamParticipationID, &ref.SheetID, &ref.ID, &ref.TaskCodes)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return CheckRef{}, ErrNotFound
+		return checkref.Response{}, ErrNotFound
 	}
 	return ref, err
 }

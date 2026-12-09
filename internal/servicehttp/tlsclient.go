@@ -48,7 +48,7 @@ func InternalEndpoint(endpoint string) (string, error) {
 }
 
 // ExchangeJSON sends one versioned request and only decodes a successful response.
-func ExchangeJSON(ctx context.Context, client *http.Client, method, url string, body, result any) (int, error) {
+func ExchangeJSON(ctx context.Context, client *http.Client, method, url string, body, result any, maxResponseBytes int64) (int, error) {
 	var payload io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -72,5 +72,5 @@ func ExchangeJSON(ctx context.Context, client *http.Client, method, url string, 
 	if resp.StatusCode != http.StatusOK {
 		return resp.StatusCode, nil
 	}
-	return resp.StatusCode, ReadJSON(resp.Body, result, 256<<10)
+	return resp.StatusCode, ReadJSON(resp.Body, result, maxResponseBytes)
 }

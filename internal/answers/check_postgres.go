@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/ezyxip/micro/internal/checkref"
 )
 
 type CheckCommand struct {
@@ -87,6 +89,16 @@ type checkEvent struct {
 }
 
 func storeCheck(ctx context.Context, tx pgx.Tx, sheet AnswerSheet, version CheckVersion) error {
+	ref := checkref.Response{
+		TournamentID: sheet.TournamentID, GameID: sheet.GameID, TeamParticipationID: sheet.TeamParticipationID,
+		SheetID: sheet.ID, ID: version.ID, TaskCodes: make([]string, 0, len(version.Findings)),
+	}
+	for _, finding := range version.Findings {
+		ref.TaskCodes = append(ref.TaskCodes, finding.TaskCode)
+	}
+	if _, err := ref.Encode(); err != nil {
+		return fmt.Errorf("validate check lookup response: %w", err)
+	}
 	if _, err := tx.Exec(ctx, `INSERT INTO app.check_versions
 		(id,answer_sheet_id,revision,previous_version_id,findings,author_id,reason,recorded_at,appeal_id)
 		VALUES($1,$2,$3,nullif($4,''),$5,$6,$7,$8,nullif($9,''))`, version.ID, sheet.ID, version.Revision,

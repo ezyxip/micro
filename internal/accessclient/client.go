@@ -48,7 +48,7 @@ func (c *Client) Authorize(ctx context.Context, actor, action, tournament, team 
 	var response struct {
 		Allowed *bool `json:"allowed"`
 	}
-	status, err := servicehttp.ExchangeJSON(ctx, c.http, http.MethodPost, c.base+"/internal/v1/authorize", payload, &response)
+	status, err := servicehttp.ExchangeJSON(ctx, c.http, http.MethodPost, c.base+"/internal/v1/authorize", payload, &response, 256<<10)
 	switch {
 	case err != nil:
 		return fmt.Errorf("%w: exchange authorization (HTTP %d): %w", ErrUnavailable, status, err)
